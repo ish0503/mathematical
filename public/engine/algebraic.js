@@ -255,9 +255,19 @@ export function inverseAlgebraicRoot(root, options = {}) {
   const p = polynomialFromCoefficients(coefficients(root.polynomial, root.variable), "__alg_u");
   const relation = z.mul(u).sub(Poly.const(1));
   const result = resultantIn(p, relation, "__alg_u", options);
-  const interval = {
-    lo: new Q(1n).div(current.hi),
-    hi: new Q(1n).div(current.lo),
-  };
-  return selectResultRoot(result, () => interval, zName, [], options.maxRefinements ?? 128);
+  const refiners = [current];
+  const interval = () => ({
+    lo: new Q(1n).div(refiners[0].hi),
+    hi: new Q(1n).div(refiners[0].lo),
+  });
+  return selectResultRoot(result, interval, zName, refiners, options.maxRefinements ?? 128);
+}
+
+export function verifyAlgebraicOperation(type, a, b, result, options = {}) {
+  try {
+    const expected = type === "add" ? addAlgebraicRoots(a, b, options)
+      : type === "multiply" ? multiplyAlgebraicRoots(a, b, options)
+      : type === "inverse" ? inverseAlgebraicRoot(a, options) : null;
+    return !!expected && compareAlgebraicRoots(expected, result) === 0;
+  } catch { return false; }
 }
