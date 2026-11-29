@@ -75,7 +75,14 @@ function result(line, kind, status, title, extra = {}) {
   return { line, endLine: line, kind, status, title, body: [], ...extra };
 }
 
-export function run(source) {
+export function run(source, options = {}) {
+  // 호출 단위 계산 예산. 기본값은 기존 UI 동작과 동일합니다.
+  const statementTimeLimitMs = Number.isFinite(options.statementTimeLimitMs)
+    ? Math.max(50, Math.min(10000, Math.floor(options.statementTimeLimitMs)))
+    : 3000;
+  const totalTimeLimitMs = Number.isFinite(options.totalTimeLimitMs)
+    ? Math.max(100, Math.min(60000, Math.floor(options.totalTimeLimitMs)))
+    : 12000;
   const lines = source.split(/\r?\n/);
   const defs = new Map();
   const theorems = new Map();
@@ -103,11 +110,11 @@ export function run(source) {
     let [kind, rest] = splitKeyword(code);
     scope.conds = new Map();
     // 한 문장은 최대 3초, 노트 전체는 최대 12초 (브라우저가 굳지 않게)
-    if (Date.now() - startedAt > 12000) {
+    if (Date.now() - startedAt > totalTimeLimitMs) {
       out.push(result(lineNo, "info", "warn", "앞의 계산이 오래 걸려서 이 줄은 건너뛰었어요."));
       continue;
     }
-    setDeadline(3000);
+    setDeadline(statementTimeLimitMs);
     const before = out.length;
     try {
       if (!kind) {

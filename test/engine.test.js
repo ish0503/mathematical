@@ -116,6 +116,12 @@ test("자동 증명 실패는 거짓 증명 대신 반례 또는 미해결로 �
   assert.match(r.body.join(" "), /반례|증명하지 못/);
 });
 
+test("계산 예산은 호출 단위로 조정할 수 있고 기본값을 바꾸지 않음", () => {
+  assert.equal(run("계산 1+1")[0].text, "2");
+  assert.equal(run("계산 1+1", { statementTimeLimitMs: 500, totalTimeLimitMs: 1000 })[0].text, "2");
+  assert.equal(run("계산 1+1", { statementTimeLimitMs: 1, totalTimeLimitMs: 1 })[0].text, "2");
+});
+
 test("그래프 결과", () => {
   const r = one("그래프 x^2 - 2x - 3, x = -3..5");
   assert.equal(r.graph.fns.length, 1);
