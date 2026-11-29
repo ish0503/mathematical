@@ -14,27 +14,15 @@ function determinant(matrix, maxSize) {
   if (!n) return Poly.const(1);
   if (n > maxSize || matrix.some((row) => row.length !== n))
     throw new MathError("CAD resultant 행렬이 설정된 크기 제한을 넘었어요.");
-  const visit = (row, used, inversions) => {
-    if (row === n) return { even: Poly.const(1), odd: Poly.const(0) };
-    let even = new Poly(), odd = new Poly();
-    for (let col = 0; col < n; col++) {
-      if (used & (1 << col) || matrix[row][col].isZero()) continue;
-      const lower = visit(row + 1, used | (1 << col), inversions +
-        Array.from({ length: n - col - 1 }, (_, i) => col + i + 1).filter((i) => (used & (1 << i)) !== 0).length);
-      const termEven = matrix[row][col].mul(lower.even);
-      const termOdd = matrix[row][col].mul(lower.odd);
-      if (inversions % 2) {
-        even = even.add(termOdd);
-        odd = odd.add(termEven);
-      } else {
-        even = even.add(termEven);
-        odd = odd.add(termOdd);
-      }
-    }
-    return { even, odd };
-  };
-  const parts = visit(0, 0, 0);
-  return parts.even.sub(parts.odd);
+  if (n === 1) return matrix[0][0];
+  let out = new Poly();
+  for (let col = 0; col < n; col++) {
+    if (matrix[0][col].isZero()) continue;
+    const minor = matrix.slice(1).map((row) => row.filter((_, j) => j !== col));
+    const term = matrix[0][col].mul(determinant(minor, maxSize));
+    out = col % 2 ? out.sub(term) : out.add(term);
+  }
+  return out;
 }
 
 /** Resultant with respect to v, using an exact Sylvester determinant. */
