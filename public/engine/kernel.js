@@ -7,6 +7,7 @@ import { cadProjection } from "./cad.js";
 import { verifyCadRationalFiberCertificate } from "./cad-lift.js";
 import { verifyCadAlgebraicLinearFiberCertificate } from "./cad-algebraic.js";
 import { verifyCadLinearGraphArrangement, verifyCadLinearNonnegativeCertificate } from "./cad-linear.js";
+import { verifyAlgebraicFiberSturmCertificate } from "./algebraic-field.js";
 import { verifyAlgebraicRoot, signAtAlgebraicRoot, verifyAlgebraicOperation } from "./algebraic.js";
 
 const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
@@ -40,6 +41,8 @@ export function kernelCheck(cert) {
           sameSet(level.polynomials, cert.projection.levels[i].polynomials)) &&
           sameSet(expected.base, cert.projection.base);
       }
+      case "algebraic-fiber-sturm":
+        return verifyAlgebraicFiberSturmCertificate(cert);
       case "algebraic-root":
         return verifyAlgebraicRoot(cert.root);
       case "algebraic-add":
