@@ -184,17 +184,17 @@ function polynomialFromCoefficients(values, variable) {
 function overlaps(interval, root) {
   return root.hi.cmp(interval.lo) >= 0 && root.lo.cmp(interval.hi) <= 0;
 }
-function selectResultRoot(polynomial, interval, variable, refiners, maxRefinements = 128) {
+function selectResultRoot(polynomial, intervalFactory, variable, refiners, maxRefinements = 128) {
   if (polynomial.isZero() || polynomial.isConst())
     throw new MathError("대수적 연산의 결과 다항식을 만들지 못했어요.");
   const decomposition = univariateSignCells(polynomial, variable);
   for (let i = 0; i <= maxRefinements; i++) {
+    const interval = intervalFactory();
     const candidates = decomposition.roots.filter((r) => overlaps(interval, r));
     if (candidates.length === 1)
       return algebraicRoot(polynomial, variable, candidates[0].lo, candidates[0].hi);
     if (i === maxRefinements) break;
     for (let j = 0; j < refiners.length; j++) refiners[j] = refineRoot(refiners[j]);
-    interval = interval();
   }
   throw new MathError("연산 결과의 대수적 근을 유일하게 식별하지 못했어요.");
 }
@@ -213,7 +213,7 @@ export function addAlgebraicRoots(a, b, options = {}) {
   const result = resultantIn(pa, transformed, uName, options);
   const refiners = [a, b];
   const enclosure = () => ({ lo: refiners[0].lo.add(refiners[1].lo), hi: refiners[0].hi.add(refiners[1].hi) });
-  return selectResultRoot(result, enclosure(), zName, refiners, options.maxRefinements ?? 128);
+  return selectResultRoot(result, enclosure, zName, refiners, options.maxRefinements ?? 128);
 }
 
 /** Exact product of two real algebraic numbers, represented by a resultant root. */
@@ -259,5 +259,5 @@ export function inverseAlgebraicRoot(root, options = {}) {
     lo: new Q(1n).div(current.hi),
     hi: new Q(1n).div(current.lo),
   };
-  return selectResultRoot(result, interval, zName, [], options.maxRefinements ?? 128);
+  return selectResultRoot(result, () => interval, zName, [], options.maxRefinements ?? 128);
 }
