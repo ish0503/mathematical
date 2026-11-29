@@ -1,6 +1,6 @@
 // 인수분해와 방정식 풀이 (풀이 과정을 함께 만듭니다).
 import { Q, MathError, divisors, bgcd } from "./rational.js";
-import { Poly, RF, toCoeffArray, fromCoeffArray, trimArr, divArr, sqrtRF, isAtom } from "./poly.js";
+import { Poly, RF, toCoeffArray, fromCoeffArray, trimArr, divArr, sqrtRF, rootRF, isAtom } from "./poly.js";
 import { polyToAst, rfHtml, rfText, toHtml, toText, fmtNum } from "./printer.js";
 
 const labelOfPoly = (p) => toText(polyToAst(p));
@@ -277,14 +277,92 @@ export function solveUni(arr, v) {
     res.roots.push(...sub.roots);
     res.complex.push(...sub.complex);
   } else if (rr.length - 1 >= 3) {
-    const approx = realRootsApprox(rr.map((c) => c.toNumber()));
-    steps.push(
-      `남은 ${rr.length - 1}차식 ${H(RF.of(fromCoeffArray(rr, v)))} = 0 은 깔끔한 해가 없어서 근삿값을 구했어요` +
-        (approx.length ? "." : " — 실수 해가 없어요."),
-    );
-    for (const x of approx) res.roots.push({ approx: x, mult: 1 });
+    if (roots.length) steps.push(`남은 식 ${H(RF.of(fromCoeffArray(rr, v)))} = 0 을 풀어요.`);
+    solveHigher(rr, v, steps, res);
   }
   return res;
+}
+
+const rootLab = (p) => toText(polyToAst(p));
+
+/** 3차 이상, 유리근이 없는 경우: 거듭제곱근, 치환, 카르다노, 그 외에는 RootOf(근삿값 + 정의 다항식) */
+function solveHigher(rr, v, steps, res) {
+  const n = rr.length - 1;
+  const nz = rr.map((c, i) => (c.isZero() ? -1 : i)).filter((i) => i >= 0);
+  // 1) a·xⁿ + b = 0
+  if (nz.length === 2 && nz[0] === 0) {
+    const c = rr[0].neg().div(rr[n]);
+    steps.push(`${vH(v)}<sup>${n}</sup> = ${H(RF.const(c))} 꼴이에요.`);
+    if (n % 2 === 1) {
+      const r = rootRF(n, RF.const(c), rootLab);
+      steps.push(`홀수 제곱근은 하나뿐이에요: ${vH(v)} = ${H(r)}`);
+      res.roots.push({ value: r, mult: 1 });
+    } else if (c.sign() > 0) {
+      const r = rootRF(n, RF.const(c), rootLab);
+      steps.push(`짝수 제곱근이라 ± 두 개예요: ${vH(v)} = ±${H(r)}`);
+      res.roots.push({ value: r, mult: 1 }, { value: r.neg(), mult: 1 });
+    } else steps.push("짝수 거듭제곱은 음수가 될 수 없어서 실수 해가 없어요.");
+    return;
+  }
+  // 2) 지수가 모두 g 의 배수: u = x^g 로 치환
+  let g = 0;
+  for (const i of nz) g = gcdInt(g, i);
+  if (g > 1) {
+    const u = "u";
+    const small = [];
+    for (let i = 0; i <= n / g; i++) small.push(rr[i * g]);
+    steps.push(`${vH("u")} = ${vH(v)}<sup>${g}</sup> 로 치환하면 ${H(RF.of(fromCoeffArray(small, u)))} = 0`);
+    const sub = solveUni(small, u);
+    steps.push(...sub.steps.map((x) => "　" + x));
+    for (const r0 of sub.roots) {
+      if (!r0.value) {
+        const x = r0.approx;
+        if (g % 2 === 0 && x < 0) continue;
+        const y = g % 2 === 0 ? Math.pow(x, 1 / g) : Math.sign(x) * Math.pow(Math.abs(x), 1 / g);
+        res.roots.push({ approx: y, mult: 1 });
+        if (g % 2 === 0) res.roots.push({ approx: -y, mult: 1 });
+        continue;
+      }
+      const val = r0.value.evalNum({});
+      if (g % 2 === 0 && val < 0) {
+        steps.push(`${vH(v)}<sup>${g}</sup> = ${H(r0.value)} 는 음수라 실수 해가 없어요.`);
+        continue;
+      }
+      const r = rootRF(g, r0.value, rootLab);
+      steps.push(`${vH(v)}<sup>${g}</sup> = ${H(r0.value)} 에서 ${vH(v)} = ${g % 2 === 0 ? "±" : ""}${H(r)}`);
+      res.roots.push({ value: r, mult: 1 });
+      if (g % 2 === 0 && val !== 0) res.roots.push({ value: r.neg(), mult: 1 });
+    }
+    return;
+  }
+  // 3) 3차: 카르다노 공식 (실근이 하나일 때)
+  if (n === 3) {
+    const [c0, c1, c2] = rr.slice(0, 3).map((c) => c.div(rr[3]));
+    const a = c2;
+    const p = c1.sub(a.mul(a).div(new Q(3n)));
+    const q = new Q(2n).mul(a.pow(3)).div(new Q(27n)).sub(a.mul(c1).div(new Q(3n))).add(c0);
+    const D = q.div(new Q(2n)).pow(2).add(p.div(new Q(3n)).pow(3));
+    if (D.sign() > 0) {
+      steps.push(`${vH(v)} = t − ${H(RF.const(a.div(new Q(3n))))} 로 바꾸면 t<sup>3</sup> + pt + q = 0, p = ${H(RF.const(p))}, q = ${H(RF.const(q))}`);
+      steps.push(`카르다노 공식: Δ = (q/2)<sup>2</sup> + (p/3)<sup>3</sup> = ${H(RF.const(D))} &gt; 0 이라 실근이 하나예요.`);
+      const sq = rootRF(2, RF.const(D), rootLab);
+      const mq = RF.const(q.div(new Q(2n)).neg());
+      const t = rootRF(3, mq.add(sq), rootLab).add(rootRF(3, mq.sub(sq), rootLab));
+      const x = t.sub(RF.const(a.div(new Q(3n))));
+      res.roots.push({ value: x, mult: 1, numericOnly: true });
+      return;
+    }
+    steps.push("세 실근이 모두 무리수라(카르다노 공식의 복소수 경우) 근을 '정의 다항식 + 근삿값'으로 나타내요.");
+  }
+  const approx = realRootsApprox(rr.map((c) => c.toNumber()));
+  const polyH = H(RF.of(fromCoeffArray(rr, v)));
+  steps.push(`${polyH} = 0 의 근은 근호로 깔끔하게 쓸 수 없어서, 정의 다항식과 근삿값(정확한 구간)으로 나타내요.` + (approx.length ? "" : " 실수 해가 없어요."));
+  for (const x of approx) res.roots.push({ approx: x, mult: 1, rootOf: polyH });
+}
+
+function gcdInt(a, b) {
+  while (b) [a, b] = [b, a % b];
+  return a;
 }
 
 function solveQuadratic(arr, v, res) {
@@ -458,6 +536,7 @@ function solveSystem(polys, vars, steps, depth) {
 }
 
 export function rootHtml(x) {
+  if (x.rootOf) return `≈ ${fmtNum(x.approx)} <span class="approx">(${x.rootOf} = 0 의 근)</span>`;
   if (x.value) {
     const h = H(x.value);
     const c = x.value.isConst() ? null : x.value.vars().size ? null : x.value.evalNum({});

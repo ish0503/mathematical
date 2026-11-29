@@ -384,16 +384,30 @@ function doSolve(line, rest, scope, P) {
     // 검산
     let verified = true;
     let exact = true;
+    let numericOk = true;
     for (const e of eqs) {
       let d = e.left.sub(e.right);
+      const vals = {};
       for (const v of vs) {
         const x = s.get(v);
-        if (!x.value) exact = false;
+        vals[v] = x.value ? x.value.evalNum({}) : x.approx;
+        if (!x.value || x.numericOnly) exact = false;
         else d = d.subst(v, x.value);
       }
       if (exact && !d.isZero()) verified = false;
+      const num = e.left.sub(e.right).evalNum(vals);
+      if (!(Math.abs(num) < 1e-7)) numericOk = false;
     }
-    answers.push(txt + (exact ? (verified ? ' <span class="okmark">✓ 검산</span>' : ' <span class="warnmark">검산 실패</span>') : ""));
+    answers.push(
+      txt +
+        (exact
+          ? verified
+            ? ' <span class="okmark">✓ 검산(커널)</span>'
+            : ' <span class="warnmark">검산 실패</span>'
+          : numericOk
+            ? ' <span class="okmark">✓ 수치 검산</span>'
+            : ' <span class="warnmark">검산 실패</span>'),
+    );
   }
   if (answers.length) r.body.push("<b>답:</b> " + answers.join("<br>"));
   else if (!sol.complex.length) r.body.push("<b>답:</b> 해가 없어요.");
