@@ -108,3 +108,74 @@ test("모든 예제가 예상하지 못한 오류 없이 실행됨", () => {
     for (const r of run(e.code)) assert.notEqual(r.title, "알 수 없는 문제가 생겼어요.", `${e.title} ${r.line}줄: ${r.hint}`);
   }
 });
+
+test("고차방정식과 연립방정식(Gröbner)", () => {
+  assert.equal(one("풀기 x^3 = 2").text, "x=∛2");
+  assert.match(one("풀기 x^4 - 5x^2 + 6 = 0").text, /√3/);
+  assert.match(one("풀기 x^3 - 3x + 1 = 0").body.join(" "), /의 근/);
+  const r = one("풀기 x^2 + y^2 = 5, xy = 2");
+  assert.equal(r.text.split(";").length, 4);
+  assert.ok(r.body.join(" ").includes("✓ 검산(커널)"));
+});
+
+test("적분: 다시 미분해서 확인", () => {
+  const cases = {
+    "적분 x e^x": "xe^x - e^x",
+    "적분 ln(x)": "x*ln(x) - x",
+    "적분 1/(x^2+1)": "atan(x)",
+    "적분 sin(x) cos(x)": "-cos(x)^2/2",
+    "적분 tan(x)": "-ln(|cos(x)|)",
+    "적분 1/sqrt(1-x^2)": "asin(x)",
+  };
+  for (const [src, want] of Object.entries(cases)) {
+    const r = one(src);
+    assert.equal(r.status, "ok", src);
+    assert.equal(r.trust, "kernel", src);
+    assert.equal(r.text, want, src);
+  }
+  assert.equal(one("적분 x^2, 0, 1").text, "1/3");
+  assert.equal(one("적분 sin(x), 0, π").text, "2");
+  assert.equal(one("적분 1/x, 1, e").text, "1");
+  assert.equal(one("적분 1/x, -1, 1").status, "err");
+});
+
+test("극한", () => {
+  assert.equal(one("극한 x→0: sin(x)/x").text, "1");
+  assert.equal(one("극한 x→0: (1-cos(x))/x^2").text, "1/2");
+  assert.equal(one("극한 x→∞: (2x^2+1)/(x^2-3)").text, "2");
+  assert.equal(one("극한 x→0+: x ln(x)").text, "0");
+  assert.equal(one("극한 x→∞: (1+1/x)^x").text, "e");
+  assert.match(one("극한 x→0: 1/x").title, /극한이 없어요/);
+});
+
+test("글 블록('> ')은 건너뜀", () => {
+  const rs = run("> # 제목\n> **글**\n\n계산 1+1");
+  assert.equal(rs.length, 1);
+  assert.equal(rs[0].line, 4);
+});
+
+test("Lean 4 내보내기", async () => {
+  const { toLean } = await import("../public/engine/lean.js");
+  const { code } = toLean(
+    run(`정의 f(x) = x^2
+자동증명 f(x+1) - f(x) = 2x + 1
+자동증명 a^2 + b^2 >= 2ab
+정리 곱: x y = 6
+가정 x + y = 5
+가정 x - y = 1
+증명 자동`),
+  );
+  assert.match(code, /noncomputable def f \(x : ℝ\) : ℝ := x \^ 2/);
+  assert.match(code, /unfold f\n  ring/);
+  assert.match(code, /nlinarith \[sq_nonneg \(a - b\)\]/);
+  assert.match(code, /linear_combination .*\* h₁ .*\* h₂/);
+});
+
+test("그래프 점은 정확한 값", () => {
+  const r = one("그래프 x^2 - 2x - 1");
+  const labels = r.graph.points.map((p) => p.label);
+  assert.ok(labels.includes("(√2 + 1, 0)"));
+  assert.ok(labels.includes("(1 − √2, 0)"));
+  assert.ok(labels.includes("(1, −2)"));
+  assert.equal(one("그래프 sin(x), x = -2π..2π").graph.piTicks, true);
+});

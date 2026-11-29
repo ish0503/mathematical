@@ -4,7 +4,7 @@ import { parse, splitTopLevel, BUILTIN_FUNCS, CONSTANTS } from "./parser.js";
 import { toAlg, evalNum, makeScope, derivRF } from "./algebra.js";
 import { toHtml, toText, rfHtml, rfText, rfToAst, fmtNum } from "./printer.js";
 import { factorPoly, factorAst, solveEquations, rootHtml, solveUni } from "./solve.js";
-import { toCoeffArray, isAtom, RF, atoms } from "./poly.js";
+import { toCoeffArray, fromCoeffArray, isAtom, RF, atoms } from "./poly.js";
 import { antiderivative, definite, simpson, limit } from "./integrate.js";
 const atomInfo = (v) => atoms.get(v);
 import {
@@ -89,6 +89,11 @@ export function run(source) {
   let i = 0;
   while (i < lines.length) {
     const lineNo = i + 1;
+    if (/^\s*>/.test(lines[i])) {
+      // '> ' 로 시작하는 줄은 글(설명) 블록
+      i++;
+      continue;
+    }
     const { code, note } = stripComment(lines[i]);
     i++;
     if (!code) continue;
@@ -1369,26 +1374,56 @@ function doPlot(line, rest, scope, P, defs) {
       }
     };
     fns.push({ html: toHtml(ast), text: toText(ast), f });
-    // 다항식이면 x절편·y절편 표시
+    // 다항식이면 x절편·y절편·꼭짓점(극값)을 정확한 값으로 표시
+    const exactLabel = (rf) => {
+      let t = rfText(rf).replace(/\*/g, "·").replace(/-/g, "−");
+      const m = /^−(\S+) \+ (\S+)$/.exec(t);
+      if (m) t = `${m[2]} − ${m[1]}`;
+      return t.length > 18 ? fmtNum(rf.evalNum({})) : t;
+    };
+    const seen = new Set();
+    const addPt = (x, y, label, kind) => {
+      const key = `${x.toFixed(6)},${y.toFixed(6)}`;
+      if (seen.has(key) || !isFinite(x) || !isFinite(y)) return;
+      seen.add(key);
+      points.push({ x, y, label, kind });
+    };
     if (alg && alg.isPoly() && alg.num.vars(true).size <= 1) {
       const arr = toCoeffArray(alg.num, v);
       if (arr.every((c) => c !== null) && arr.length > 1) {
+        const scale = alg.den.constValue();
         try {
           const s = solveUni(arr, v);
           for (const root of s.roots) {
             const x = root.value ? root.value.evalNum({}) : root.approx;
-            if (isFinite(x)) points.push({ x, y: 0, label: `(${fmtNum(x)}, 0)` });
+            addPt(x, 0, `(${root.value && !root.numericOnly ? exactLabel(root.value) : "≈" + fmtNum(x)}, 0)`, "root");
           }
         } catch {
           /* 무시 */
         }
+        // 극값: 도함수의 근 (4차 이하)
+        if (arr.length - 1 >= 2 && arr.length - 1 <= 4) {
+          try {
+            const darr = arr.slice(1).map((c, i) => c.mul(new Q(i + 1)));
+            const s = solveUni(darr, v);
+            for (const root of s.roots) {
+              if (!root.value || root.numericOnly || root.mult % 2 === 0) continue;
+              const yv = alg.subst(v, root.value);
+              addPt(root.value.evalNum({}), yv.evalNum({}), `(${exactLabel(root.value)}, ${exactLabel(yv)})`, "ext");
+            }
+          } catch {
+            /* 무시 */
+          }
+        }
+        const y0 = new RF(fromCoeffArray([arr[0]], v)).div(RF.const(scale));
+        addPt(0, y0.evalNum({}), `(0, ${exactLabel(y0)})`, "yint");
       }
-      const y0 = f(0);
-      if (isFinite(y0)) points.push({ x: 0, y: y0, label: `(0, ${fmtNum(y0)})` });
     }
   }
   const r = result(line, "plot", "ok", `그래프: ${fns.map((f) => "y = " + f.html).join(", ")}`);
-  r.graph = { fns, xmin: range ? range[0] : null, xmax: range ? range[1] : null, points, v: plotVar || "x" };
+  // 범위에 π 가 있거나 삼각함수를 그리면 x축 눈금을 π 단위로
+  const piTicks = /π|pi/.test(last) || parts.some((p) => /sin|cos|tan|사인|코사인|탄젠트/.test(p));
+  r.graph = { fns, xmin: range ? range[0] : null, xmax: range ? range[1] : null, points, v: plotVar || "x", piTicks };
   return r;
 }
 

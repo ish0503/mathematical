@@ -18,9 +18,29 @@
         </div>
       </div>
       <div class="actions">
+        <div class="group" role="group" aria-label="노트">
+          <label class="sr" for="notes">노트 고르기</label>
+          <select id="notes" aria-label="노트 고르기"></select>
+          <button id="newNote" type="button" title="새 노트 만들기">새 노트</button>
+          <button id="renameNote" type="button" title="노트 이름 바꾸기">이름</button>
+          <button id="deleteNote" type="button" title="이 노트 지우기">지우기</button>
+        </div>
+        <div class="group seg" role="group" aria-label="보기">
+          <button id="viewDoc" type="button" aria-pressed="true">노트 보기</button>
+          <button id="viewSplit" type="button" aria-pressed="false">나란히</button>
+        </div>
         <label class="sr" for="examples">예제</label>
         <select id="examples" aria-label="예제 불러오기"></select>
-        <button id="share" type="button" title="지금 쓴 내용을 링크로 복사">링크 복사</button>
+        <div class="group">
+          <label class="sr" for="exportSel">내보내기</label>
+          <select id="exportSel" aria-label="내보내기">
+            <option value="">내보내기…</option>
+            <option value="link">링크 복사</option>
+            <option value="md">Markdown(.md) 저장</option>
+            <option value="print">인쇄 / PDF</option>
+            <option value="lean">Lean 4 코드</option>
+          </select>
+        </div>
         <button id="helpBtn" type="button" aria-expanded="false" aria-controls="help">도움말</button>
       </div>
     </header>
@@ -41,6 +61,8 @@
           <p><code>풀기 x + y = 3, x - y = 1</code> 연립방정식</p>
           <p><code>미분 x^3 + sin(x)</code></p>
           <p><code>그래프 x^2, 2x + 1, x = -3..3</code></p>
+          <p><code>적분 x e^x</code> · <code>적분 x^2, 0, 1</code> 정적분</p>
+          <p><code>극한 x→0: sin(x)/x</code> · <code>극한 x→∞: (2x+1)/(x-3)</code></p>
         </div>
         <div>
           <h3>증명</h3>
@@ -60,16 +82,29 @@
           <p>곱하기: <code>2x</code>, <code>2*x</code>, <code>2·x</code> 모두 같아요.</p>
           <p>거듭제곱 <code>x^2</code> 또는 <code>x²</code>, 제곱근 <code>sqrt(2)</code> 또는 <code>√2</code></p>
           <p><code>π</code>(pi), <code>e</code>, <code>n!</code>, <code>|x|</code>, <code>gcd(a,b)</code>, <code>sin cos tan ln log exp</code></p>
+          <p><code>&gt; </code> 로 시작하는 줄은 글(설명) 블록이에요. 빈 줄로 블록을 나눠요.</p>
           <p><code>#</code> 뒤는 설명(주석)이에요. 분수는 항상 정확하게 계산해요: 0.1 + 0.2 = 3/10</p>
         </div>
       </div>
     </section>
 
-    <main class="work">
+    <main id="docView" class="doc" aria-label="노트">
+      <div class="doc-inner">
+        <h2 id="docTitle" class="doc-title" contenteditable="true" spellcheck="false" aria-label="노트 제목"></h2>
+        <div class="doc-bar"><div id="docKeysSlot" class="doc-keys"></div><div id="docSummary" class="summary"></div></div>
+        <div id="blocks" class="blocks"></div>
+        <div class="add-row">
+          <button id="addCode" type="button">+ 식 블록</button>
+          <button id="addText" type="button">+ 글 블록</button>
+        </div>
+      </div>
+    </main>
+
+    <main id="splitView" class="work" hidden>
       <section class="pane editor-pane" aria-label="편집기">
         <div class="pane-head">
           <span>내 노트</span>
-          <div class="keys" id="keys" aria-label="기호 넣기"></div>
+          <div id="splitKeysSlot"><div class="keys" id="keys" aria-label="기호 넣기"></div></div>
         </div>
         <div class="editor">
           <pre class="gutter" id="gutter" aria-hidden="true"></pre>
@@ -81,7 +116,21 @@
         <div id="out" class="out" aria-live="polite"></div>
       </section>
     </main>
-    <footer class="foot">모든 계산은 브라우저 안에서 이루어져요. 쓴 내용은 이 기기에 자동 저장돼요.</footer>
+
+    <dialog id="leanDlg" class="dlg" aria-labelledby="leanTitle">
+      <div class="dlg-head">
+        <h3 id="leanTitle">Lean 4 코드</h3>
+        <button type="button" data-close aria-label="닫기">닫기</button>
+      </div>
+      <p class="dlg-note" id="leanNote"></p>
+      <pre id="leanCode" class="lean-code"></pre>
+      <div class="dlg-actions">
+        <button type="button" id="leanCopy">코드 복사</button>
+        <a id="leanOpen" class="btn primary" target="_blank" rel="noopener">Lean 웹에서 열기 ↗</a>
+        <button type="button" id="leanSave">.lean 저장</button>
+      </div>
+    </dialog>
+    <footer class="foot">모든 계산은 브라우저 안에서 이루어져요. 노트는 이 기기에 자동 저장돼요.</footer>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

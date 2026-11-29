@@ -25,6 +25,28 @@ const fmt = (x) => {
   return s.replace("-", "−");
 };
 
+/** π 의 배수 눈금: 간격(라디안)과 이름 */
+function piStep(span, target = 8) {
+  const raw = span / target / Math.PI;
+  for (const [num, den] of [[1, 6], [1, 4], [1, 3], [1, 2], [1, 1], [2, 1], [4, 1], [8, 1], [16, 1]]) if (raw <= num / den) return { num, den };
+  return { num: Math.ceil(raw), den: 1 };
+}
+function gcd(a, b) {
+  while (b) [a, b] = [b, a % b];
+  return Math.abs(a);
+}
+function piLabel(k, den) {
+  // k·π/den
+  if (k === 0) return "0";
+  const g = gcd(k, den);
+  const n = k / g;
+  const d = den / g;
+  const sign = n < 0 ? "−" : "";
+  const a = Math.abs(n);
+  const num = a === 1 ? "π" : `${a}π`;
+  return sign + (d === 1 ? num : `${num}/${d}`);
+}
+
 function autoY(fns, xmin, xmax) {
   const ys = [];
   for (const { f } of fns)
@@ -94,12 +116,24 @@ export function renderGraph(container, g) {
   function draw() {
     svg.textContent = "";
     const grid = el("g", {}, svg);
-    const stx = niceStep(xmax - xmin);
     const sty = niceStep(ymax - ymin, 6);
-    for (let x = Math.ceil(xmin / stx) * stx; x <= xmax; x += stx) {
-      el("line", { x1: sx(x), x2: sx(x), y1: PAD, y2: H - PAD, class: "gl" }, grid);
-      const t = el("text", { x: sx(x), y: Math.min(Math.max(sy(0) + 13, PAD + 10), H - 6), class: "tick", "text-anchor": "middle" }, grid);
-      if (Math.abs(x) > stx / 2) t.textContent = fmt(x);
+    const tickY = Math.min(Math.max(sy(0) + 13, PAD + 10), H - 6);
+    if (g.piTicks) {
+      const { num, den } = piStep(xmax - xmin);
+      const step = (num * Math.PI) / den;
+      for (let k = Math.ceil(xmin / step); k * step <= xmax; k++) {
+        const x = k * step;
+        el("line", { x1: sx(x), x2: sx(x), y1: PAD, y2: H - PAD, class: "gl" }, grid);
+        const t = el("text", { x: sx(x), y: tickY, class: "tick", "text-anchor": "middle" }, grid);
+        if (k !== 0) t.textContent = piLabel(k * num, den);
+      }
+    } else {
+      const stx = niceStep(xmax - xmin);
+      for (let x = Math.ceil(xmin / stx) * stx; x <= xmax; x += stx) {
+        el("line", { x1: sx(x), x2: sx(x), y1: PAD, y2: H - PAD, class: "gl" }, grid);
+        const t = el("text", { x: sx(x), y: tickY, class: "tick", "text-anchor": "middle" }, grid);
+        if (Math.abs(x) > stx / 2) t.textContent = fmt(x);
+      }
     }
     for (let y = Math.ceil(ymin / sty) * sty; y <= ymax; y += sty) {
       el("line", { x1: PAD, x2: W - PAD, y1: sy(y), y2: sy(y), class: "gl" }, grid);
@@ -132,7 +166,7 @@ export function renderGraph(container, g) {
     });
     for (const p of g.points) {
       if (p.x < xmin || p.x > xmax || p.y < ymin || p.y > ymax) continue;
-      el("circle", { cx: sx(p.x), cy: sy(p.y), r: 4, class: "pt-dot", fill: "var(--ink)" }, svg);
+      el("circle", { cx: sx(p.x), cy: sy(p.y), r: 4, class: "pt-dot", fill: p.kind === "ext" ? "var(--c2)" : "var(--ink)" }, svg);
       const t = el("text", { x: sx(p.x) + 6, y: sy(p.y) - 6, class: "pt-label" }, svg);
       t.textContent = p.label;
     }
@@ -151,7 +185,19 @@ export function renderGraph(container, g) {
     if (px < PAD || px > W - PAD) return;
     const x = ix(px);
     el("line", { x1: px, x2: px, y1: PAD, y2: H - PAD, class: "hover-line" }, hoverLayer);
-    const parts = [`x = ${fmt(x)}`];
+    // 표시된 점(근·꼭짓점) 가까이면 정확한 값으로
+    const near = g.points.find((p) => Math.abs(sx(p.x) - px) < 7 && p.y >= ymin && p.y <= ymax);
+    if (near) {
+      readout.textContent = `${near.kind === "root" ? "근" : near.kind === "ext" ? "꼭짓점(극값)" : "y절편"} ${near.label}`;
+      el("circle", { cx: sx(near.x), cy: sy(near.y), r: 6, fill: "none", stroke: "var(--accent)", "stroke-width": 2 }, hoverLayer);
+      return;
+    }
+    let xs = fmt(x);
+    if (g.piTicks) {
+      const k = Math.round((x / Math.PI) * 12);
+      if (k !== 0 && Math.abs(sx((k * Math.PI) / 12) - px) < 4) xs = `${piLabel(k, 12)} ≈ ${fmt(x)}`;
+    }
+    const parts = [`x = ${xs}`];
     g.fns.forEach((fn, i) => {
       const y = fn.f(x);
       if (!isFinite(y)) return;
