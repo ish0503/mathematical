@@ -7,7 +7,16 @@ import { Poly } from "./poly.js";
 const monoOf = (m) => new Map(m);
 const deg = (mm) => [...mm.values()].reduce((a, b) => a + b, 0);
 
-function makeCmp(order) {
+function makeCmp(order, lex) {
+  if (lex)
+    return (a, b) => {
+      for (const v of order) {
+        const ea = a.get(v) || 0;
+        const eb = b.get(v) || 0;
+        if (ea !== eb) return ea - eb;
+      }
+      return 0;
+    };
   // grevlex
   return (a, b) => {
     const da = deg(a);
@@ -82,12 +91,13 @@ function reduce(f, basis, cmp) {
 /**
  * gens: [Poly]. 반환: { member(f) -> cofactors[] | null }
  */
-export function groebner(gens) {
+export function groebner(gens, opts = {}) {
   gens = gens.filter((g) => !g.isZero());
   const vars = new Set();
   for (const g of gens) for (const v of g.vars(true)) vars.add(v);
-  const order = [...vars].sort();
-  const cmp = makeCmp(order);
+  let order = [...vars].sort();
+  if (opts.lex) order = [...opts.lex.filter((v) => vars.has(v)), ...order.filter((v) => !opts.lex.includes(v))];
+  const cmp = makeCmp(order, !!opts.lex);
   const m = gens.length;
   const unit = (i) => gens.map((_, j) => (i === j ? Poly.const(1) : new Poly()));
   const basis = [];
@@ -125,6 +135,7 @@ export function groebner(gens) {
   }
   return {
     gens,
+    basis: basis.map((b) => b.p),
     /** f 가 가정들의 결합이면 계수 배열, 아니면 null */
     member(f) {
       if (!gens.length) return f.isZero() ? [] : null;

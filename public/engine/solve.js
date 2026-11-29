@@ -2,6 +2,7 @@
 import { Q, MathError, divisors, bgcd } from "./rational.js";
 import { Poly, RF, toCoeffArray, fromCoeffArray, trimArr, divArr, sqrtRF, rootRF, isAtom } from "./poly.js";
 import { polyToAst, rfHtml, rfText, toHtml, toText, fmtNum } from "./printer.js";
+import { groebner } from "./groebner.js";
 
 const labelOfPoly = (p) => toText(polyToAst(p));
 const lcmB = (a, b) => (a / bgcd(a, b)) * b;
@@ -531,6 +532,21 @@ function solveSystem(polys, vars, steps, depth) {
       }
     }
     return out;
+  }
+  // Gröbner 기저(사전식 순서)로 한 문자만 남은 식을 찾습니다
+  const vs = [...new Set(polys.flatMap((p) => [...p.vars(true)]))].filter((v) => !isAtom(v)).sort();
+  if (vs.length >= 2 && vs.length <= 3 && !polys.some((p) => [...p.vars(true)].some(isAtom))) {
+    let gb = null;
+    try {
+      gb = groebner(polys, { lex: vs });
+    } catch (e) {
+      gb = null;
+    }
+    const uni = gb && gb.basis.filter((p) => p.vars(true).size === 1).sort((a, b) => a.terms.size - b.terms.size)[0];
+    if (uni) {
+      steps.push(`Gröbner 기저(사전식 순서)를 계산하면 ${toHtml(polyToAst(uni))} = 0 이 따라 나와요.`);
+      return solveSystem([uni, ...polys], vars, steps, depth + 1);
+    }
   }
   throw new MathError("이 연립방정식은 아직 풀지 못해요.", "한 식이 어떤 문자에 대해 1차이면 풀 수 있어요.");
 }
