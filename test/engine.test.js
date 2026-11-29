@@ -13,6 +13,7 @@ import { cadLiftRationalFiber } from "../public/engine/cad-lift.js";
 import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
 import { isolateAlgebraicFiberRoots } from "../public/engine/algebraic-field.js";
 import { cadLiftAlgebraicFiber } from "../public/engine/cad-algebraic-fiber.js";
+import { cadDecompose2D } from "../public/engine/cad-2d.js";
 import { cadLinearGraphArrangement, cadProveLinearNonnegative } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
@@ -345,6 +346,34 @@ test("CAD rational fiber는 대수적 단면과 부호 셀을 만들고 커널�
   };
   assert.equal(kernelCheck(tampered), false);
   assert.throws(() => cadLiftRationalFiber(polynomials, [{ variable: "x", value: Q.ZERO }], "z"), /리프트 변수/);
+});
+
+
+test("일반 고차 다항식의 완전 2차원 CAD는 대수적 기저점과 섬유를 분해하고 커널 검증", () => {
+  const x = Poly.var("x"), y = Poly.var("y");
+  const input = [
+    y.pow(2).sub(x),
+    y.pow(2).add(x),
+    y.sub(Poly.const(1)),
+  ];
+  const cad = cadDecompose2D(input, "x", "y");
+  assert.deepEqual(cad.baseRoots.length, 3);
+  assert.deepEqual(cad.baseCells.map((c) => c.kind),
+    ["sector", "section", "sector", "section", "sector", "section", "sector"]);
+  assert.equal(cad.baseCells[0].fiber.roots.length, 2);
+  assert.equal(cad.baseCells[2].fiber.roots.length, 2);
+  assert.equal(cad.baseCells[4].fiber.roots.length, 3);
+  assert.equal(kernelCheck(cad), true);
+
+  const tampered = {
+    ...cad,
+    baseCells: cad.baseCells.map((cell, i) => i === 1
+      ? { ...cell, fiber: { ...cell.fiber, cells: cell.fiber.cells.map((c, j) =>
+          j === 0 ? { ...c, signs: c.signs.map(() => 1) } : c) } }
+      : cell),
+  };
+  assert.equal(kernelCheck(tampered), false);
+  assert.throws(() => cadDecompose2D([y.sub(Poly.var("z"))], "x", "y"), /유리수 다항식/);
 });
 
 test("Sturm 수열로 실근 개수와 부호 불변 셀을 정확히 분해", () => {
