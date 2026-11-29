@@ -1,0 +1,7 @@
+# Cloudflare Workers (정적 사이트) 설정. `npx wrangler deploy` 로 배포됩니다.
+# 모든 계산은 브라우저에서 하므로 서버 코드는 없습니다.
+name = "mathnote"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./public"

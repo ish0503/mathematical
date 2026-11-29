@@ -1,0 +1,15 @@
+{
+  "name": "mathnote",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "수학 식을 정의하고 계산하고 증명하고 그래프로 그려 보는 쉬운 수학 놀이터",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

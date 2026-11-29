@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>수학노트</title>
+    <meta name="description" content="수학 식을 정의하고, 계산하고, 증명하고, 그래프로 그려 보는 쉬운 수학 놀이터" />
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%234f46e5'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='white' font-family='serif'>∑</text></svg>" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="logo">∑</span>
+        <div>
+          <h1>수학노트</h1>
+          <p class="tag">정의하고 · 계산하고 · 증명하고 · 그려 보기</p>
+        </div>
+      </div>
+      <div class="actions">
+        <label class="sr" for="examples">예제</label>
+        <select id="examples" aria-label="예제 불러오기"></select>
+        <button id="share" type="button" title="지금 쓴 내용을 링크로 복사">링크 복사</button>
+        <button id="helpBtn" type="button" aria-expanded="false" aria-controls="help">도움말</button>
+      </div>
+    </header>
+
+    <section id="help" class="help" hidden>
+      <div class="help-grid">
+        <div>
+          <h3>기본</h3>
+          <p><code>정의 f(x) = x^2 + 1</code> 함수·상수 정의</p>
+          <p><code>계산 f(3)</code> 계산 과정까지 보여줘요</p>
+          <p><code>계산 x^2 + 1, x = -2</code> 값 넣기</p>
+          <p><code>전개 (a+b)^3</code> · <code>인수분해 x^2 - 4</code></p>
+          <p><code>소인수분해 360</code></p>
+        </div>
+        <div>
+          <h3>풀기 · 미분 · 그래프</h3>
+          <p><code>풀기 x^2 - 5x + 6 = 0</code></p>
+          <p><code>풀기 x + y = 3, x - y = 1</code> 연립방정식</p>
+          <p><code>미분 x^3 + sin(x)</code></p>
+          <p><code>그래프 x^2, 2x + 1, x = -3..3</code></p>
+        </div>
+        <div>
+          <h3>증명</h3>
+          <p><code>확인 (a+b)^2 = a^2 + 2ab + b^2</code> 참/거짓</p>
+          <p><code>자동증명 a^2 + b^2 >= 2ab</code></p>
+          <pre>정리 이름: 왼쪽 = 오른쪽
+가정 x = 2        # (있으면)
+증명
+  왼쪽
+  = 다음 식      # 이유
+  = 오른쪽
+끝</pre>
+          <p>증명 대신 <code>증명 자동</code> 이라고 쓰면 알아서 증명해요.</p>
+        </div>
+        <div>
+          <h3>쓰는 법</h3>
+          <p>곱하기: <code>2x</code>, <code>2*x</code>, <code>2·x</code> 모두 같아요.</p>
+          <p>거듭제곱 <code>x^2</code> 또는 <code>x²</code>, 제곱근 <code>sqrt(2)</code> 또는 <code>√2</code></p>
+          <p><code>π</code>(pi), <code>e</code>, <code>n!</code>, <code>|x|</code>, <code>gcd(a,b)</code>, <code>sin cos tan ln log exp</code></p>
+          <p><code>#</code> 뒤는 설명(주석)이에요. 분수는 항상 정확하게 계산해요: 0.1 + 0.2 = 3/10</p>
+        </div>
+      </div>
+    </section>
+
+    <main class="work">
+      <section class="pane editor-pane" aria-label="편집기">
+        <div class="pane-head">
+          <span>내 노트</span>
+          <div class="keys" id="keys" aria-label="기호 넣기"></div>
+        </div>
+        <div class="editor">
+          <pre class="gutter" id="gutter" aria-hidden="true"></pre>
+          <textarea id="src" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="수학 노트 입력"></textarea>
+        </div>
+      </section>
+      <section class="pane out-pane" aria-label="결과">
+        <div class="pane-head"><span>결과</span><span id="summary" class="summary"></span></div>
+        <div id="out" class="out" aria-live="polite"></div>
+      </section>
+    </main>
+    <footer class="foot">모든 계산은 브라우저 안에서 이루어져요. 쓴 내용은 이 기기에 자동 저장돼요.</footer>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,110 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { run } from "../public/engine/interpreter.js";
+import { EXAMPLES } from "../public/examples.js";
+
+const one = (src) => {
+  const rs = run(src);
+  return rs[rs.length - 1];
+};
+
+test("정확한 분수 계산", () => {
+  assert.equal(one("계산 0.1 + 0.2").text, "3/10");
+  assert.equal(one("계산 1/3 + 1/6").text, "1/2");
+  assert.equal(one("계산 √12 + √27").text, "5√3");
+  assert.equal(one("10!/8!").text, "90");
+});
+
+test("정의한 함수와 값 대입", () => {
+  assert.equal(one("정의 f(x) = x^2 + 1\n계산 f(3)").text, "10");
+  assert.equal(one("계산 x^2 - 3x, x = -2").text, "10");
+  assert.equal(one("정의 넓이(r) = π r^2\n넓이(2)").text, "4π");
+});
+
+test("전개·인수분해", () => {
+  assert.equal(one("전개 (a+b)^3").text, "a^3 + 3a^2b + 3ab^2 + b^3");
+  assert.equal(one("인수분해 x^3 - 6x^2 + 11x - 6").text, "(x - 1)(x - 2)(x - 3)");
+  assert.equal(one("인수분해 x^2 - y^2").text, "(x - y)(x + y)");
+  assert.equal(one("인수분해 2x^2 + 4x").text, "2x(x + 2)");
+});
+
+test("방정식 풀이와 검산", () => {
+  assert.equal(one("풀기 x^2 - 5x + 6 = 0").text, "x=3; x=2");
+  assert.equal(one("풀기 x + y = 10, x - y = 2").text, "x=6,y=4");
+  const r = one("풀기 x^2 - 2x - 1 = 0");
+  assert.match(r.text, /x=√2 \+ 1/);
+  assert.ok(r.body.join(" ").includes("✓ 검산"));
+  assert.match(one("풀기 x^2 + x + 1 = 0").body.join(" "), /복소수 해/);
+});
+
+test("미분", () => {
+  assert.equal(one("미분 x^3 + 2x").text, "3x^2 + 2");
+  assert.equal(one("미분 sin(x^2)").text, "2x*cos(x^2)");
+});
+
+test("단계별 증명 검사", () => {
+  const ok = one(`정리 합: (a+b)^2 = a^2 + 2ab + b^2
+증명
+  (a+b)^2
+  = (a+b)(a+b)
+  = a^2 + ab + ba + b^2
+  = a^2 + 2ab + b^2
+끝`);
+  assert.equal(ok.status, "ok");
+  assert.ok(ok.proven);
+  const bad = one(`정리 합차: (a+b)(a-b) = a^2 - b^2
+증명
+  (a+b)(a-b)
+  = a^2 + b^2
+  = a^2 - b^2
+끝`);
+  assert.equal(bad.status, "err");
+  assert.equal(bad.steps[1].status, "err");
+});
+
+test("가정을 이용한 증명", () => {
+  const r = one(`정리 대입: x^2 + y = 7
+가정 x = 2
+가정 y = x + 1
+증명 자동`);
+  assert.equal(r.status, "ok");
+  assert.ok(r.code.startsWith("증명"));
+});
+
+test("자동 증명: 만든 증명을 다시 검사하면 통과", () => {
+  const r = one("정의 f(x) = x^2\n자동증명 f(x + 1) - f(x) = 2x + 1");
+  assert.equal(r.status, "ok");
+  const again = one(`정의 f(x) = x^2\n정리 t: f(x + 1) - f(x) = 2x + 1\n${r.code}`);
+  assert.equal(again.status, "ok");
+});
+
+test("부등식 자동 증명과 반례", () => {
+  assert.equal(one("자동증명 a^2 + b^2 >= 2ab").status, "ok");
+  assert.equal(one("자동증명 x^2 - 4x + 5 > 0").status, "ok");
+  assert.equal(one("자동증명 a^2 + b^2 + c^2 >= ab + bc + ca").status, "ok");
+  const f = one("확인 x^2 >= x");
+  assert.equal(f.status, "err");
+  assert.match(f.body.join(" "), /반례/);
+  const g = one("자동증명 (a+b)^2 = a^2 + b^2");
+  assert.equal(g.status, "err");
+  assert.match(g.body.join(" "), /반례/);
+});
+
+test("그래프 결과", () => {
+  const r = one("그래프 x^2 - 2x - 3, x = -3..5");
+  assert.equal(r.graph.fns.length, 1);
+  assert.equal(r.graph.fns[0].f(2), -3);
+  assert.deepEqual(r.graph.points.filter((p) => p.y === 0).map((p) => p.x).sort(), [-1, 3]);
+});
+
+test("친절한 오류", () => {
+  assert.equal(one("계산 1/0").status, "err");
+  assert.equal(one("계산 (2 + ").title, "식이 중간에 끝났어요.");
+  assert.match(one("정의 f(x) = f(x) + 1").title, /f/);
+});
+
+test("모든 예제가 예상하지 못한 오류 없이 실행됨", () => {
+  for (const e of EXAMPLES) {
+    for (const r of run(e.code)) assert.notEqual(r.title, "알 수 없는 문제가 생겼어요.", `${e.title} ${r.line}줄: ${r.hint}`);
+  }
+});

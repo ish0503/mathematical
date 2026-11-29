@@ -1,0 +1,202 @@
+// 식을 사람이 읽기 좋은 글자(text)나 화면용 HTML 로 바꿉니다.
+import { Q } from "./rational.js";
+import { atoms, isAtom } from "./poly.js";
+
+const P = { rel: 0, sum: 1, neg: 2, mul: 3, pow: 4, post: 5, atom: 6 };
+
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// ---------- 표준형 -> 식 나무 ----------
+export function rfToAst(rf) {
+  if (rf.den.isConst() && rf.den.constValue().isOne()) return polyToAst(rf.num);
+  // 분자·분모에 분수 계수가 있으면 같은 수를 곱해 정수로 (1/2 ÷ √x -> 1/(2√x))
+  let L = 1n;
+  const g = (a, b) => {
+    while (b) [a, b] = [b, a % b];
+    return a;
+  };
+  for (const p of [rf.num, rf.den]) for (const { c } of p.terms.values()) L = (L / g(L, c.d)) * c.d;
+  if (L > 1n) rf = { num: rf.num.scale(new Q(L)), den: rf.den.scale(new Q(L)) };
+  const numAst = polyToAst(rf.num);
+  // 분자 전체가 음수면 -(...)/(...) 로
+  return { type: "bin", op: "/", left: numAst, right: polyToAst(rf.den) };
+}
+
+function varNode(v) {
+  if (isAtom(v)) {
+    const at = atoms.get(v);
+    return { type: "call", name: at.fn, args: [rfToAst(at.arg)] };
+  }
+  return { type: "var", name: v };
+}
+
+export function polyToAst(p) {
+  const terms = p.sortedTerms();
+  if (!terms.length) return { type: "num", value: Q.ZERO };
+  let out = null;
+  for (const { m, c } of terms) {
+    const neg = c.sign() < 0;
+    const a = c.abs();
+    // 변수를 앞에, 원자(√2 등)를 뒤에
+    const rank = (v) => (isAtom(v) ? 2 : v === "π" || v === "e" ? 0 : 1);
+    const fs = [...m].sort((x, y) => rank(x[0]) - rank(y[0]));
+    const numer = new Q(a.n);
+    let node = numer.isOne() && fs.length ? null : { type: "num", value: fs.length ? numer : a };
+    for (const [v, e] of fs) {
+      const f = e === 1 ? varNode(v) : { type: "bin", op: "^", left: varNode(v), right: { type: "num", value: new Q(e) } };
+      node = node ? { type: "bin", op: "*", left: node, right: f } : f;
+    }
+    if (fs.length && a.d !== 1n) node = { type: "bin", op: "/", left: node, right: { type: "num", value: new Q(a.d) } };
+    if (!out) out = neg ? { type: "neg", arg: node } : node;
+    else out = { type: "bin", op: neg ? "-" : "+", left: out, right: node };
+  }
+  return out;
+}
+
+// ---------- 출력 ----------
+function leftmost(n) {
+  switch (n.type) {
+    case "bin":
+      return leftmost(n.left);
+    case "neg":
+      return "neg";
+    case "num":
+      return "num";
+    case "var":
+      return n.name.length === 1 ? "var1" : "varN";
+    case "call":
+      return n.name === "sqrt" ? "sqrt" : "call";
+    case "paren":
+      return "paren";
+    default:
+      return "other";
+  }
+}
+function rightmost(n) {
+  switch (n.type) {
+    case "bin":
+      return n.op === "*" ? rightmost(n.right) : n.op === "^" ? "pow" : "other";
+    case "var":
+      return n.name.length === 1 ? "var1" : "varN";
+    case "num":
+      return n.value.isInt() ? "num" : "frac";
+    default:
+      return n.type;
+  }
+}
+
+function canJuxtapose(l, r) {
+  const a = rightmost(l);
+  const b = leftmost(r);
+  if (a === "varN" || a === "neg" || a === "frac") return false;
+  if (b === "num" || b === "neg" || b === "varN") return false;
+  if (a === "call" && b === "paren") return false;
+  if (a === "call" && (b === "var1" || b === "call")) return false;
+  if (b === "call" && a !== "num") return false;
+  return true;
+}
+
+function precOf(n) {
+  switch (n.type) {
+    case "rel":
+    case "and":
+      return P.rel;
+    case "bin":
+      return n.op === "+" || n.op === "-" ? P.sum : n.op === "^" ? P.pow : P.mul;
+    case "neg":
+      return P.neg;
+    case "num":
+      return n.value.sign() < 0 ? P.neg : n.value.isInt() ? P.atom : P.mul;
+    default:
+      return P.atom;
+  }
+}
+
+function render(n, html) {
+  const wrap = (child, minPrec) => {
+    const s = render(child, html);
+    return precOf(child) < minPrec ? `(${s})` : s;
+  };
+  const V = (name) => {
+    if (!html) return name;
+    if (/^[A-Za-z]/.test(name)) return `<i>${esc(name)}</i>`;
+    return `<span class="v">${esc(name)}</span>`;
+  };
+  switch (n.type) {
+    case "num": {
+      const q = n.value;
+      if (q.isInt()) return q.sign() < 0 ? (html ? "−" : "-") + (-q.n).toString() : q.n.toString();
+      const sgn = q.sign() < 0 ? (html ? "−" : "-") : "";
+      const a = q.abs();
+      if (html) return `${sgn}<span class="frac"><span>${a.n}</span><span>${a.d}</span></span>`;
+      return `${sgn}${a.n}/${a.d}`;
+    }
+    case "var":
+      return V(n.name);
+    case "paren":
+      return `(${render(n.arg, html)})`;
+    case "neg":
+      return (html ? "−" : "-") + wrap(n.arg, P.mul);
+    case "bin": {
+      const { op, left, right } = n;
+      if (op === "+" || op === "-") {
+        const r = wrap(right, op === "-" ? P.mul : P.sum);
+        // a + (-b) 는 a - b 로
+        if (op === "+" && right.type === "neg") return `${wrap(left, P.sum)} ${html ? "−" : "-"} ${wrap(right.arg, P.mul)}`;
+        return `${wrap(left, P.sum)} ${op === "-" && html ? "−" : op} ${r}`;
+      }
+      if (op === "*") {
+        const l = wrap(left, P.neg);
+        const r = wrap(right, P.mul + 1);
+        const rWrapped = precOf(right) < P.mul + 1;
+        if (rWrapped || canJuxtapose(left, right)) return l + r;
+        return `${l}${html ? "·" : "*"}${r}`;
+      }
+      if (op === "/") {
+        if (html) {
+          const un = (x) => (x.type === "paren" ? un(x.arg) : x);
+          return `<span class="frac"><span>${render(un(left), html)}</span><span>${render(un(right), html)}</span></span>`;
+        }
+        return `${wrap(left, P.mul)}/${wrap(right, P.mul + 1)}`;
+      }
+      if (op === "^") {
+        const base = wrap(left, P.pow + 1);
+        if (html) return `${base}<sup>${render(right, html)}</sup>`;
+        return `${base}^${wrap(right, P.atom)}`;
+      }
+      return "?";
+    }
+    case "call": {
+      if (n.name === "factorial") return wrap(n.args[0], P.atom) + "!";
+      if (n.name === "sqrt" || n.name === "루트") {
+        const a = n.args[0];
+        if (html) return `<span class="sqrt">√<span class="radicand">${render(a, html)}</span></span>`;
+        return "√" + wrap(a, P.atom);
+      }
+      if (n.name === "abs" || n.name === "절댓값") return `|${render(n.args[0], html)}|`;
+      const name = html ? `<span class="fn">${esc(n.name)}</span>` : n.name;
+      return `${name}(${n.args.map((a) => render(a, html)).join(", ")})`;
+    }
+    case "rel": {
+      const op = html ? { "<": "&lt;", ">": "&gt;" }[n.op] || n.op : n.op;
+      return `${render(n.left, html)} ${op} ${render(n.right, html)}`;
+    }
+    case "and":
+      return n.parts.map((p) => render(p, html)).join(html ? " 그리고 " : " and ");
+    default:
+      return "?";
+  }
+}
+
+export const toText = (n) => render(n, false);
+export const toHtml = (n) => render(n, true);
+export const rfText = (rf) => toText(rfToAst(rf));
+export const rfHtml = (rf) => toHtml(rfToAst(rf));
+
+export function fmtNum(x) {
+  if (!isFinite(x)) return isNaN(x) ? "정의되지 않음" : x > 0 ? "∞" : "-∞";
+  if (Number.isInteger(x) && Math.abs(x) < 1e15) return String(x);
+  const s = Math.abs(x) >= 1e-4 && Math.abs(x) < 1e12 ? String(Number(x.toPrecision(10))) : x.toExponential(6);
+  return s;
+}
+
