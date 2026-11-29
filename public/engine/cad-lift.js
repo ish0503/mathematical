@@ -93,9 +93,10 @@ export function verifyCadRationalFiberCertificate(cert) {
       if (compareAlgebraicRoots(expected.roots[i], cert.roots[i]) !== 0) return false;
     for (let i = 0; i < expected.cells.length; i++) {
       const a = expected.cells[i], b = cert.cells[i];
+      const sampleMatches = a.kind === "sector" ? sameQ(a.sample, b?.sample) : b?.sample === undefined;
       if (!b || a.kind !== b.kind || a.leftRoot !== b.leftRoot ||
           a.rightRoot !== b.rightRoot || a.rootIndex !== b.rootIndex ||
-          !sameQ(a.sample, b.sample) ||
+          !sampleMatches ||
           !Array.isArray(b.signs) || a.signs.length !== b.signs.length ||
           a.signs.some((s, j) => s !== b.signs[j])) return false;
     }
