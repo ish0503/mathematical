@@ -460,6 +460,8 @@ const KIND_LABEL = {
   proof: "증명",
   theorem: "정리",
   plot: "그래프",
+  search: "찾기",
+  color: "색칠",
   error: "오류",
   info: "안내",
 };
@@ -513,7 +515,32 @@ function renderCard(r, compact = false) {
     goToLine(r.errLine || r.line);
   });
   if (r.graph) renderGraph(card, r.graph);
+  if (r.coloring) card.appendChild(coloringSvg(r.coloring));
   return card;
+}
+
+const PALETTE = ["#e2483d", "#4f46e5", "#0f9d74", "#eab308", "#9333ea", "#ea7a16", "#0891b2", "#db2777"];
+function coloringSvg({ names, edges, col }) {
+  const W = 360;
+  const R = 130;
+  const n = names.length;
+  // 모두와 이웃한 꼭짓점(바퀴의 중심)이 하나면 가운데에
+  const deg = names.map((_, i) => new Set(edges.filter((e) => e.includes(i)).map((e) => e[0] + e[1] - i)).size);
+  const hubs = deg.map((d, i) => (d === n - 1 && n > 3 ? i : -1)).filter((i) => i >= 0);
+  const hub = hubs.length === 1 ? hubs[0] : -1;
+  const ring = names.map((_, i) => i).filter((i) => i !== hub);
+  const pos = [];
+  ring.forEach((i, j) => (pos[i] = [W / 2 + R * Math.cos((2 * Math.PI * j) / ring.length - Math.PI / 2), W / 2 + R * Math.sin((2 * Math.PI * j) / ring.length - Math.PI / 2)]));
+  if (hub >= 0) pos[hub] = [W / 2, W / 2];
+  let s = `<svg class="coloring" viewBox="0 0 ${W} ${W}" role="img" aria-label="그래프 색칠">`;
+  for (const [a, b] of edges) s += `<line x1="${pos[a][0]}" y1="${pos[a][1]}" x2="${pos[b][0]}" y2="${pos[b][1]}" class="ce"/>`;
+  names.forEach((nm, i) => {
+    const fill = col ? PALETTE[col[i] % PALETTE.length] : "var(--code-bg)";
+    s += `<circle cx="${pos[i][0]}" cy="${pos[i][1]}" r="16" fill="${fill}" class="cv"/><text x="${pos[i][0]}" y="${pos[i][1] + 4}" text-anchor="middle" class="ct">${esc(nm.slice(0, 3))}</text>`;
+  });
+  const d = document.createElement("div");
+  d.innerHTML = s + "</svg>";
+  return d.firstChild;
 }
 
 function renderResults(results) {

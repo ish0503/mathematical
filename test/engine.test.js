@@ -197,3 +197,12 @@ test("복소수와 오일러 등식", () => {
   assert.equal(one("확인 i > 0").status, "err");
   assert.equal(one("확인 (1+i)^2 = 2").status, "err");
 });
+
+test("찾기와 색칠", () => {
+  assert.equal(one("찾기 a^2 + b^2 = c^2, a ≤ b, a = 1..30, b = 1..30, c = 1..45").text, "13");
+  assert.equal(one("찾기 a^3 + b^3 = c^3, a = 1..30, b = 1..30, c = 1..40").text, "0");
+  assert.equal(one("색칠 A-B, B-C, C-A, A-D, B-D, C-D").text, "4");
+  assert.equal(one("색칠 1-2-3-4-1").text, "2");
+  assert.equal(one("색칠 A-B, A-C, A-D, A-E, B-C, B-D, B-E, C-D, C-E, D-E").text, "5");
+  assert.equal(one("색칠 A-B, A-C, A-D, B-C, B-D, C-D, 색 3").status, "warn");
+});

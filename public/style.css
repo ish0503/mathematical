@@ -296,3 +296,10 @@ sup { font-size: 0.7em; }
 @media (max-width: 860px) {
   .block.code { padding-top: 26px; }
 }
+.coloring { width: min(360px, 100%); height: auto; display: block; margin: 6px auto 0; }
+.coloring .ce { stroke: var(--axis); stroke-width: 1.5; }
+.coloring .cv { stroke: var(--panel); stroke-width: 2; }
+.coloring .ct { fill: #fff; font-size: 11px; font-weight: 700; font-family: system-ui, sans-serif; paint-order: stroke; stroke: rgba(0,0,0,.35); stroke-width: 2px; }
+.chip { display: inline-block; padding: 0 7px; border-radius: 99px; color: #fff; font-size: 12px; font-weight: 600; }
+.chip.c0 { background: #e2483d; } .chip.c1 { background: #4f46e5; } .chip.c2 { background: #0f9d74; } .chip.c3 { background: #ca8a04; }
+.chip.c4 { background: #9333ea; } .chip.c5 { background: #ea7a16; } .chip.c6 { background: #0891b2; } .chip.c7 { background: #db2777; }

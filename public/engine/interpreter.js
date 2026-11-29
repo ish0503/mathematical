@@ -37,6 +37,8 @@ const KEYWORDS = [
   ["autoprove", ["자동증명", "증명해", "prove"]],
   ["theorem", ["정리", "theorem", "lemma", "명제", "보조정리"]],
   ["plot", ["그래프", "plot", "graph", "그려"]],
+  ["search", ["찾기", "search", "반례찾기"]],
+  ["color", ["색칠", "color", "coloring"]],
   ["assume", ["가정", "assume", "given"]],
   ["case", ["경우", "case"]],
   ["induction", ["귀납법", "induction"]],
@@ -150,6 +152,12 @@ export function run(source) {
         }
         case "plot":
           out.push(doPlot(lineNo, rest, scope, P, defs));
+          break;
+        case "search":
+          out.push(doSearch(lineNo, rest, scope, P));
+          break;
+        case "color":
+          out.push(doColor(lineNo, rest));
           break;
         case "theorem": {
           const r = doTheorem(lineNo, rest, lines, i, scope, P, theorems);
@@ -578,6 +586,210 @@ function doLimit(line, rest, scope, P) {
   if (res.diverge && res.left !== undefined) r.body.push(`왼쪽에서는 ${res.left > 0 ? "∞" : "−∞"}, 오른쪽에서는 ${res.right > 0 ? "∞" : "−∞"} 로 가요.`);
   r.trust = res.how === "numeric" ? "numeric" : "kernel";
   if (res.value) r.text = rfText(res.value);
+  return r;
+}
+
+// ---------- 찾기: 범위 안의 정수 해 / 반례 ----------
+/** AST -> 빠른 JS 함수 (정수 범위 탐색용). 못 하면 null */
+function compileNum(ast, scope, vars) {
+  const go = (n) => {
+    switch (n.type) {
+      case "num":
+        return `(${n.value.toNumber()})`;
+      case "var":
+        if (vars.includes(n.name)) return `v[${JSON.stringify(n.name)}]`;
+        if (n.name === "π") return "Math.PI";
+        if (n.name === "e") return "Math.E";
+        return `(${evalNum(n, scope)})`;
+      case "paren":
+        return go(n.arg);
+      case "neg":
+        return `(-${go(n.arg)})`;
+      case "bin": {
+        const a = go(n.left);
+        const b = go(n.right);
+        if (n.op === "^") return `Math.pow(${a},${b})`;
+        if (["+", "-", "*", "/"].includes(n.op)) return `(${a}${n.op}${b})`;
+        if (n.op === "·") return `(${a}*${b})`;
+        throw 0;
+      }
+      case "call": {
+        const fn = BUILTIN_FUNCS[n.name];
+        const m = { abs: "Math.abs", sqrt: "Math.sqrt", sin: "Math.sin", cos: "Math.cos", exp: "Math.exp", ln: "Math.log" }[fn];
+        if (m && n.args.length === 1) return `${m}(${go(n.args[0])})`;
+        throw 0;
+      }
+    }
+    throw 0;
+  };
+  try {
+    return new Function("v", `return ${go(ast)};`);
+  } catch {
+    return null;
+  }
+}
+
+function doSearch(line, rest, scope, P) {
+  const parts = splitTopLevel(rest);
+  const ranges = [];
+  const rels = [];
+  for (const part of parts) {
+    const m = /^([A-Za-zͰ-Ͽ])\s*=\s*(.+?)\s*\.\.\s*(.+)$/.exec(part.trim());
+    if (m) {
+      const lo = Math.ceil(evalNum(P(m[2]), scope));
+      const hi = Math.floor(evalNum(P(m[3]), scope));
+      if (!(hi >= lo)) throw new MathError(`${m[1]} 의 범위가 비어 있어요.`);
+      ranges.push({ v: m[1], lo, hi });
+    } else {
+      const ast = P(part);
+      if (ast.type !== "rel") throw new MathError("찾을 조건은 등식이나 부등식으로 써 주세요.", "예: 찾기 a^2 + b^2 = c^2, a = 1..20, b = 1..20, c = 1..30");
+      rels.push(ast);
+    }
+  }
+  if (!rels.length || !ranges.length) throw new MathError("조건과 범위를 함께 써 주세요.", "예: 찾기 a^3 + b^3 = c^3, a = 1..50, b = 1..50, c = 1..70");
+  const total = ranges.reduce((t, r) => t * (r.hi - r.lo + 1), 1);
+  if (total > 5e6) throw new MathError(`살펴볼 경우가 너무 많아요 (${total.toLocaleString()}가지). 500만 가지 이하로 범위를 줄여 주세요.`);
+  const vars = ranges.map((r) => r.v);
+  const fs = rels.map((r) => ({ op: r.op, L: compileNum(r.left, scope, vars), R: compileNum(r.right, scope, vars), ast: r }));
+  if (fs.some((f) => !f.L || !f.R)) throw new MathError("이 식은 빠르게 계산할 수 없어서 찾기를 할 수 없어요.", "사칙연산과 거듭제곱으로 된 식을 써 주세요.");
+  // 정확한 확인: 정수 값을 넣어 표준형으로
+  const exact = (vals) =>
+    rels.every((r) => {
+      const sub = new Map(Object.entries(vals).map(([k, x]) => [k, RF.const(new Q(BigInt(x)))]));
+      const sc = { ...scope, subst: sub, conds: new Map() };
+      const d = toAlg(r.left, sc).sub(toAlg(r.right, sc));
+      if (!d.isConst()) return false;
+      const sg = d.constValue().sign();
+      return { "=": sg === 0, "≠": sg !== 0, "<": sg < 0, ">": sg > 0, "≤": sg <= 0, "≥": sg >= 0 }[r.op];
+    });
+  const found = [];
+  let count = 0;
+  const v = {};
+  const t0 = Date.now();
+  const rec = (i) => {
+    if (Date.now() - t0 > 4000) throw new MathError("시간이 너무 오래 걸려서 멈췄어요. 범위를 줄여 보세요.");
+    if (i === ranges.length) {
+      for (const f of fs) {
+        const a = f.L(v);
+        const b = f.R(v);
+        const tol = 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+        const ok = { "=": Math.abs(a - b) <= tol, "≠": Math.abs(a - b) > tol, "<": a < b + tol, ">": a > b - tol, "≤": a <= b + tol, "≥": a >= b - tol }[f.op];
+        if (!ok) return;
+      }
+      if (!exact({ ...v })) return;
+      count++;
+      if (found.length < 20) found.push({ ...v });
+      return;
+    }
+    const r = ranges[i];
+    for (let x = r.lo; x <= r.hi; x++) {
+      v[r.v] = x;
+      rec(i + 1);
+    }
+  };
+  rec(0);
+  const cond = rels.map(toHtml).join(", ");
+  const rng = ranges.map((r) => `${Vh(r.v)} = ${r.lo}..${r.hi}`).join(", ");
+  const r = result(line, "search", count ? "ok" : "info", count ? `${cond} — ${count}개 찾았어요` : `${cond} — 범위 안에서는 없어요`);
+  r.body.push(`범위: ${rng} (모두 ${total.toLocaleString()}가지를 정확하게 확인)`);
+  if (found.length) r.body.push(found.map((s) => "(" + vars.map((x) => `${Vh(x)} = ${s[x]}`).join(", ") + ")").join("<br>") + (count > found.length ? `<br>… 외 ${count - found.length}개` : ""));
+  else r.body.push("이 범위에는 해(반례)가 없어요. 범위 밖은 알 수 없으니 증명은 아니에요.");
+  r.text = String(count);
+  return r;
+}
+
+// ---------- 색칠: 그래프 칠하기 ----------
+function doColor(line, rest) {
+  let maxK = null;
+  const km = /,\s*(?:색|colors?)\s*=?\s*(\d+)\s*$/.exec(rest);
+  if (km) {
+    maxK = Number(km[1]);
+    rest = rest.slice(0, km.index);
+  }
+  const edges = [];
+  const names = [];
+  const idx = new Map();
+  const node = (n) => {
+    n = n.trim();
+    if (!n) throw new MathError("이름이 빈 꼭짓점이 있어요.");
+    if (!idx.has(n)) {
+      idx.set(n, names.length);
+      names.push(n);
+    }
+    return idx.get(n);
+  };
+  for (const part of rest.split(/[,;]/)) {
+    const p = part.trim();
+    if (!p) continue;
+    const chain = p.split(/\s*[-–—]\s*/);
+    if (chain.length < 2) {
+      node(chain[0]);
+      continue;
+    }
+    for (let i = 0; i + 1 < chain.length; i++) {
+      const a = node(chain[i]);
+      const b = node(chain[i + 1]);
+      if (a === b) throw new MathError(`${chain[i]} 를 자기 자신과 이었어요.`);
+      edges.push([a, b]);
+    }
+  }
+  if (!names.length) throw new MathError("이웃한 것들을 'A-B, B-C' 처럼 써 주세요.", "예: 색칠 서울-경기, 경기-강원, 강원-충북");
+  if (names.length > 60) throw new MathError("꼭짓점이 너무 많아요 (60개까지).");
+  const adj = names.map(() => new Set());
+  for (const [a, b] of edges) {
+    adj[a].add(b);
+    adj[b].add(a);
+  }
+  const n = names.length;
+  let steps = 0;
+  const tryK = (k) => {
+    const col = new Array(n).fill(-1);
+    const rec = () => {
+      if (++steps > 2e6) throw new MathError("너무 복잡해서 칠하기를 멈췄어요.");
+      // DSATUR: 이웃 색이 가장 다양한 꼭짓점부터
+      let best = -1;
+      let bs = -1;
+      for (let i = 0; i < n; i++) {
+        if (col[i] >= 0) continue;
+        const sat = new Set([...adj[i]].map((j) => col[j]).filter((c) => c >= 0)).size;
+        const sc = sat * 100 + adj[i].size;
+        if (sc > bs) {
+          bs = sc;
+          best = i;
+        }
+      }
+      if (best < 0) return true;
+      const used = new Set([...adj[best]].map((j) => col[j]));
+      for (let c = 0; c < k; c++) {
+        if (used.has(c)) continue;
+        col[best] = c;
+        if (rec()) return true;
+      }
+      col[best] = -1;
+      return false;
+    };
+    return rec() ? col : null;
+  };
+  let k = edges.length ? 2 : 1;
+  let col = null;
+  const limit = maxK || n;
+  for (; k <= limit; k++) {
+    col = tryK(k);
+    if (col) break;
+  }
+  const NAMES = ["빨강", "파랑", "초록", "노랑", "보라", "주황", "청록", "분홍"];
+  if (!col) {
+    const r = result(line, "color", "warn", `${maxK}가지 색으로는 이웃끼리 다르게 칠할 수 없어요`);
+    r.body.push(`꼭짓점 ${n}개, 이웃 ${edges.length}쌍. 색을 늘려 보세요.`);
+    r.coloring = { names, edges, col: null };
+    return r;
+  }
+  const r = result(line, "color", "ok", `${k}가지 색이면 충분해요${k <= 4 ? " (4색 정리와 맞아요)" : ""}`);
+  r.body.push(`가장 적은 색의 수(채색수) = ${k}. ${k > 1 ? `${k - 1}가지로는 칠할 수 없다는 것도 모든 경우를 따져 확인했어요.` : ""}`);
+  r.body.push(names.map((x, i) => `${escapeHtml(x)}: <span class="chip c${col[i]}">${NAMES[col[i]] || "색" + (col[i] + 1)}</span>`).join(" · "));
+  if (k > 4) r.body.push("4색 정리에 따르면 선이 겹치지 않게 평면에 그릴 수 있는 그래프(지도)는 4색이면 되니, 이 그래프는 평면 그래프가 아니에요.");
+  r.coloring = { names, edges, col };
+  r.text = String(k);
   return r;
 }
 
