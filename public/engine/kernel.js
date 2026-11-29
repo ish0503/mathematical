@@ -23,6 +23,29 @@ export function kernelCheck(cert) {
         cert.gens.forEach((g, i) => (s = s.add(cert.cofs[i].mul(g))));
         return cert.target.sub(s).isZero();
       }
+      case "gram": {
+        const n = cert.basis.length;
+        if (!n || n > 40 || cert.gram.length !== n || cert.gram.some((row) => row.length !== n)) return false;
+        const zero = () => cert.gram[0][0].sub(cert.gram[0][0]);
+        const reconstructed = Array.from({ length: n }, () => Array.from({ length: n }, zero));
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          if (!cert.gram[i][j].sub(cert.gram[j][i]).isZero()) return false;
+        }
+        for (const term of cert.decomposition) {
+          if (term.weight.sign() < 0 || term.vector.length !== n) return false;
+          for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+            if (!term.vector[i].isZero() && !term.vector[j].isZero())
+              reconstructed[i][j] = reconstructed[i][j].add(term.weight.mul(term.vector[i]).mul(term.vector[j]));
+          }
+        }
+        let polynomial = new Poly();
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          if (!cert.gram[i][j].isZero())
+            polynomial = polynomial.add(cert.basis[i].mul(cert.basis[j]).scale(cert.gram[i][j]));
+          if (!reconstructed[i][j].sub(cert.gram[i][j]).isZero()) return false;
+        }
+        return cert.target.sub(polynomial).isZero();
+      }
       case "psatz": {
         let s = new Poly();
         let strictOk = false;
