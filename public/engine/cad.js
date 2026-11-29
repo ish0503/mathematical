@@ -20,7 +20,7 @@ function determinant(matrix, maxSize) {
     for (let col = 0; col < n; col++) {
       if (used & (1 << col) || matrix[row][col].isZero()) continue;
       const lower = visit(row + 1, used | (1 << col), inversions +
-        Array.from({ length: col }, (_, i) => i).filter((i) => (used & (1 << i)) === 0).length);
+        Array.from({ length: n - col - 1 }, (_, i) => col + i + 1).filter((i) => (used & (1 << i)) !== 0).length);
       const termEven = matrix[row][col].mul(lower.even);
       const termOdd = matrix[row][col].mul(lower.odd);
       if (inversions % 2) {
