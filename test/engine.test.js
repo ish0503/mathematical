@@ -382,6 +382,8 @@ test("일반 2변수 CAD가 SOS가 아닌 Motzkin 부등식을 자동 증명하�
   console.log("MOTZKIN_RESULT", r.status, r.body);
   const x = Poly.var("x"), y = Poly.var("y");
   const M = x.pow(4).mul(y.pow(2)).add(x.pow(2).mul(y.pow(4))).add(Poly.const(1)).sub(x.pow(2).mul(y.pow(2)).scale(new Q(3n)));
+  try { const raw = cadDecompose2D([M], "x", "y"); console.log("MOTZKIN_RAW", raw.baseRoots.length, raw.baseCells.length); }
+  catch (e) { console.log("MOTZKIN_ERROR", e?.message, e?.stack); }
   const direct = cadProve2DNonnegative(M, false, { eqs: [], ineqs: [] });
   console.log("MOTZKIN_CAD", direct?.proved, direct?.violatingCell, direct?.certificate?.arrangement?.baseRoots?.length);
   assert.equal(r.status, "ok");
