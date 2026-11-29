@@ -11,6 +11,7 @@ import { countRealRoots, univariateSignCells, sturmSequence } from "../public/en
 import { resultantIn, cadProjection } from "../public/engine/cad.js";
 import { cadLiftRationalFiber } from "../public/engine/cad-lift.js";
 import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
+import { isolateAlgebraicFiberRoots } from "../public/engine/algebraic-field.js";
 import { cadLinearGraphArrangement, cadProveLinearNonnegative } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
@@ -235,6 +236,38 @@ test("2변수 선형 그래프 CAD는 교차점 전체를 분해하고 모든 �
   };
   assert.equal(kernelCheck(tampered), false);
   assert.throws(() => cadLinearGraphArrangement([y.pow(2).sub(x)], "x", "y"), /y - g\(x\)|꼴/);
+});
+
+test("대수적 계수체 Q(√2)에서 고차 섬유의 Sturm 근 격리와 커널 검증", () => {
+  const x = Poly.var("x"), y = Poly.var("y");
+  const base = algebraicRoot(x.pow(2).sub(Poly.const(2)), "x", new Q(1n), new Q(2n));
+  const fiberPolynomial = y.pow(2).sub(x);
+  const decomposition = isolateAlgebraicFiberRoots(fiberPolynomial, base, "x", "y");
+  assert.equal(decomposition.roots.length, 2);
+  assert.deepEqual(decomposition.cells.map((c) => c.sign), [-1, 1, -1]);
+  assert.equal(kernelCheck({
+    type: "algebraic-fiber-sturm",
+    poly: fiberPolynomial,
+    baseRoot: base,
+    baseVariable: "x",
+    liftVariable: "y",
+    decomposition,
+  }), true);
+
+  const positive = isolateAlgebraicFiberRoots(y.pow(2).add(Poly.const(1)), base, "x", "y");
+  assert.equal(positive.roots.length, 0);
+  assert.deepEqual(positive.cells.map((c) => c.sign), [1]);
+
+  const tampered = {
+    type: "algebraic-fiber-sturm",
+    poly: fiberPolynomial,
+    baseRoot: base,
+    baseVariable: "x",
+    liftVariable: "y",
+    decomposition: { ...decomposition, cells: decomposition.cells.map((c, i) =>
+      i === 1 ? { ...c, sign: -1 } : c) },
+  };
+  assert.equal(kernelCheck(tampered), false);
 });
 
 test("CAD algebraic-base linear fiber는 resultant로 정확한 단면과 부호를 구성", () => {
