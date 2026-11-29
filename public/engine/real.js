@@ -153,3 +153,58 @@ export function univariateSignCells(poly, variable, maxDepth = 100) {
   if (!roots.length) cells[0] = { left: null, right: null, sample: Q.ZERO, sign: evaluate(p, Q.ZERO).sign() };
   return { variable, roots, cells, zero: false, sturm: seq };
 }
+
+
+/**
+ * Independently verify a Sturm sign-decomposition certificate.
+ * The verifier recomputes the Sturm sequence and root count; it never trusts
+ * the sequence or the claimed signs supplied by the search procedure.
+ */
+export function verifySturmCertificate(poly, variable, decomposition) {
+  try {
+    const seq = sturmSequence(poly, variable);
+    const p = seq[0];
+    if (!decomposition || decomposition.variable !== variable ||
+        !Array.isArray(decomposition.roots) || !Array.isArray(decomposition.cells)) return false;
+
+    if (!p.length) {
+      return decomposition.zero === true && decomposition.roots.length === 0 &&
+        decomposition.cells.length === 1 && decomposition.cells[0].sign === 0;
+    }
+    if (p.length === 1) {
+      return decomposition.zero === false && decomposition.roots.length === 0 &&
+        decomposition.cells.length === 1 &&
+        decomposition.cells[0].sign === p[0].sign() &&
+        evaluate(p, decomposition.cells[0].sample).sign() === p[0].sign();
+    }
+
+    const expectedRoots = countRealRoots(poly, variable);
+    if (decomposition.zero !== false || decomposition.roots.length !== expectedRoots ||
+        decomposition.cells.length !== expectedRoots + 1) return false;
+
+    let previousHi = null;
+    for (const interval of decomposition.roots) {
+      if (!interval || !interval.lo || !interval.hi ||
+          interval.lo.cmp(interval.hi) >= 0 ||
+          evaluate(p, interval.lo).isZero() || evaluate(p, interval.hi).isZero()) return false;
+      if (previousHi && previousHi.cmp(interval.lo) >= 0) return false;
+      if (countOpen(seq, p, interval.lo, interval.hi) !== 1) return false;
+      previousHi = interval.hi;
+    }
+
+    for (let i = 0; i < decomposition.cells.length; i++) {
+      const cell = decomposition.cells[i];
+      if (!cell || !cell.sample || ![-1, 0, 1].includes(cell.sign)) return false;
+      if (evaluate(p, cell.sample).isZero() || evaluate(p, cell.sample).sign() !== cell.sign) return false;
+      if (i === 0 && decomposition.roots.length && cell.sample.cmp(decomposition.roots[0].lo) >= 0) return false;
+      if (i > 0 && i < decomposition.roots.length &&
+          (cell.sample.cmp(decomposition.roots[i - 1].hi) <= 0 ||
+           cell.sample.cmp(decomposition.roots[i].lo) >= 0)) return false;
+      if (i === decomposition.roots.length && decomposition.roots.length &&
+          cell.sample.cmp(decomposition.roots[i - 1].hi) <= 0) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
