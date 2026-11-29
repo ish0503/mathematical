@@ -97,6 +97,13 @@ test("자동 SOS 탐색: 4변수 8차 AM-GM", () => {
   assert.equal(r.trust, "kernel");
 });
 
+
+test("SOS 탐색: 구조 유도 후보가 열 예산 안에서 유지됨", () => {
+  const r = one("자동증명 a^8+b^8+c^8+d^8 >= 4*a^2*b^2*c^2*d^2");
+  assert.equal(r.status, "ok");
+  assert.equal(r.trust, "kernel");
+});
+
 test("그래프 결과", () => {
   const r = one("그래프 x^2 - 2x - 3, x = -3..5");
   assert.equal(r.graph.fns.length, 1);
