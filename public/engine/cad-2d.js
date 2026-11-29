@@ -1,7 +1,7 @@
 // Complete sign-invariant 2D CAD for rational polynomials, using exact algebraic fibers.
 import { Poly, isAtom } from "./poly.js";
 import { Q, MathError } from "./rational.js";
-import { cadProjection } from "./cad.js";
+import { projectOne } from "./cad.js";
 import { univariateSignCells } from "./real.js";
 import { algebraicRoots, orderAlgebraicRoots, compareAlgebraicRoots, signAtAlgebraicRoot } from "./algebraic.js";
 import { cadLiftAlgebraicFiber } from "./cad-algebraic-fiber.js";
@@ -95,8 +95,15 @@ export function cadDecompose2D(polynomials, baseVariable, liftVariable, options 
       isAtom(baseVariable) || isAtom(liftVariable) ||
       polynomials.some((p) => !isRationalBivariate(p, baseVariable, liftVariable)))
     throw new MathError("2차원 CAD에는 두 일반 변수의 유리수 다항식 목록이 필요해요.");
-  const projection = cadProjection(polynomials, [baseVariable, liftVariable], options);
-  const basePolynomials = uniquePolynomials(projection.levels[0]?.polynomials || []);
+  // A 2D CAD needs one projection step (eliminate y); the remaining x-axis
+  // is decomposed directly by exact univariate Sturm isolation.
+  const projected = projectOne(polynomials, liftVariable, options);
+  const projection = {
+    variableOrder: [baseVariable, liftVariable],
+    levels: [{ eliminated: liftVariable, polynomials: projected }],
+    base: projected,
+  };
+  const basePolynomials = uniquePolynomials(projected);
   const baseRoots = [];
   const baseDecompositions = basePolynomials.map((p) => {
     const d = univariateSignCells(p, baseVariable, options.maxDepth ?? 100);
@@ -158,6 +165,68 @@ export function verifyCad2DCertificate(cert) {
       if (a.kind === "sector") {
         if (!sameQ(a.sample, b.sample) || !sameFiber(a.fiber, b.fiber)) return false;
       } else if (!sameFiber(a.fiber, b.fiber)) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+/** Prove a polynomial sign condition by checking every sign-invariant 2D CAD cell. */
+export function cadProve2DNonnegative(target, strict, H, options = {}) {
+  try {
+    const eqs = H?.eqs || [];
+    const ineqs = H?.ineqs || [];
+    const all = [...eqs, ...ineqs.map((h) => h.poly), target];
+    const vars = [...new Set(all.flatMap((p) => [...p.vars(true)]))].filter((v) => !isAtom(v)).sort();
+    if (vars.length !== 2 || all.some((p) => [...p.vars(true)].some(isAtom))) return null;
+    const arrangement = cadDecompose2D(all, vars[0], vars[1], options);
+    for (let bi = 0; bi < arrangement.baseCells.length; bi++) {
+      const baseCell = arrangement.baseCells[bi];
+      for (let fi = 0; fi < baseCell.fiber.cells.length; fi++) {
+        const signs = baseCell.fiber.cells[fi].signs;
+        if (signs.slice(0, eqs.length).some((s) => s !== 0)) continue;
+        const assumptionSigns = signs.slice(eqs.length, eqs.length + ineqs.length);
+        if (assumptionSigns.some((s, i) => ineqs[i].strict ? s <= 0 : s < 0)) continue;
+        const targetSign = signs[signs.length - 1];
+        if (strict ? targetSign <= 0 : targetSign < 0)
+          return { proved: false, violatingCell: { baseIndex: bi, fiberIndex: fi, signs } };
+      }
+    }
+    return {
+      proved: true,
+      certificate: {
+        type: "cad-2d-nonnegative", target, strict,
+        eqs: eqs.slice(),
+        ineqs: ineqs.map((h) => ({ poly: h.poly, strict: !!h.strict })),
+        arrangement,
+      },
+    };
+  } catch { return null; }
+}
+
+/** Kernel verifier reconstructs the CAD and rechecks the implication on all cells. */
+export function verifyCad2DNonnegativeCertificate(cert) {
+  try {
+    if (!cert || cert.type !== "cad-2d-nonnegative" ||
+        !(cert.target instanceof Poly) || typeof cert.strict !== "boolean" ||
+        !Array.isArray(cert.eqs) || !Array.isArray(cert.ineqs) ||
+        cert.ineqs.some((h) => !(h?.poly instanceof Poly) || typeof h.strict !== "boolean"))
+      return false;
+    const input = [...cert.eqs, ...cert.ineqs.map((h) => h.poly), cert.target];
+    if (input.some((p) => !(p instanceof Poly)) ||
+        input.length !== cert.arrangement?.input?.length ||
+        !input.every((p, i) => p.equals(cert.arrangement.input[i])) ||
+        !verifyCad2DCertificate(cert.arrangement)) return false;
+    // The CAD verifier has independently reconstructed every cell and sign.
+    // Reuse those verified signs here instead of constructing the expensive CAD again.
+    for (const baseCell of cert.arrangement.baseCells) {
+      for (const fiberCell of baseCell.fiber.cells) {
+        const signs = fiberCell.signs;
+        if (signs.slice(0, cert.eqs.length).some((s) => s !== 0)) continue;
+        const assumptionSigns = signs.slice(cert.eqs.length, cert.eqs.length + cert.ineqs.length);
+        if (assumptionSigns.some((s, i) => cert.ineqs[i].strict ? s <= 0 : s < 0)) continue;
+        const targetSign = signs[signs.length - 1];
+        if (cert.strict ? targetSign <= 0 : targetSign < 0) return false;
+      }
     }
     return true;
   } catch { return false; }
