@@ -1,7 +1,8 @@
 // Exact real algebraic numbers represented by a rational polynomial and
 // a rational isolating interval. No floating-point arithmetic is used.
 import { Q, MathError } from "./rational.js";
-import { sturmSequence } from "./real.js";
+import { sturmSequence, univariateSignCells } from "./real.js";
+import { Poly } from "./poly.js";
 
 const trim = (a) => {
   while (a.length && a[a.length - 1].isZero()) a.pop();
@@ -167,4 +168,106 @@ export function compareAlgebraicRoots(a, b, maxRefinements = 256) {
     }
     return null;
   } catch { return null; }
+}
+
+
+import { resultantIn } from "./cad.js";
+
+function polynomialFromCoefficients(values, variable) {
+  let out = new Poly();
+  const x = Poly.var(variable);
+  values.forEach((c, i) => {
+    if (!c.isZero()) out = out.add(x.pow(i).scale(c));
+  });
+  return out;
+}
+function overlaps(interval, root) {
+  return root.hi.cmp(interval.lo) >= 0 && root.lo.cmp(interval.hi) <= 0;
+}
+function selectResultRoot(polynomial, intervalFactory, variable, refiners, maxRefinements = 128) {
+  if (polynomial.isZero() || polynomial.isConst())
+    throw new MathError("대수적 연산의 결과 다항식을 만들지 못했어요.");
+  const decomposition = univariateSignCells(polynomial, variable);
+  for (let i = 0; i <= maxRefinements; i++) {
+    const interval = intervalFactory();
+    const candidates = decomposition.roots.filter((r) => overlaps(interval, r));
+    if (candidates.length === 1)
+      return algebraicRoot(polynomial, variable, candidates[0].lo, candidates[0].hi);
+    if (i === maxRefinements) break;
+    for (let j = 0; j < refiners.length; j++) refiners[j] = refineRoot(refiners[j]);
+  }
+  throw new MathError("연산 결과의 대수적 근을 유일하게 식별하지 못했어요.");
+}
+
+/** Exact sum of two real algebraic numbers, represented by a resultant root. */
+export function addAlgebraicRoots(a, b, options = {}) {
+  if (!validateRoot(a) || !validateRoot(b)) throw new MathError("올바른 대수적 근이 필요해요.");
+  const uName = "__alg_u", zName = "__alg_z";
+  const u = Poly.var(uName), z = Poly.var(zName);
+  const pa = polynomialFromCoefficients(coefficients(a.polynomial, a.variable), uName);
+  const bc = coefficients(b.polynomial, b.variable);
+  let transformed = new Poly();
+  bc.forEach((c, i) => {
+    if (!c.isZero()) transformed = transformed.add(z.sub(u).pow(i).scale(c));
+  });
+  const result = resultantIn(pa, transformed, uName, options);
+  const refiners = [a, b];
+  const enclosure = () => ({ lo: refiners[0].lo.add(refiners[1].lo), hi: refiners[0].hi.add(refiners[1].hi) });
+  return selectResultRoot(result, enclosure, zName, refiners, options.maxRefinements ?? 128);
+}
+
+/** Exact product of two real algebraic numbers, represented by a resultant root. */
+export function multiplyAlgebraicRoots(a, b, options = {}) {
+  if (!validateRoot(a) || !validateRoot(b)) throw new MathError("올바른 대수적 근이 필요해요.");
+  const uName = "__alg_u", zName = "__alg_z";
+  const u = Poly.var(uName), z = Poly.var(zName);
+  const pa = polynomialFromCoefficients(coefficients(a.polynomial, a.variable), uName);
+  const bc = coefficients(b.polynomial, b.variable);
+  const degree = bc.length - 1;
+  let transformed = new Poly();
+  bc.forEach((c, i) => {
+    if (!c.isZero()) transformed = transformed.add(z.pow(i).mul(u.pow(degree - i)).scale(c));
+  });
+  const result = resultantIn(pa, transformed, uName, options);
+  const refiners = [a, b];
+  const enclosure = () => intervalMul(
+    { lo: refiners[0].lo, hi: refiners[0].hi },
+    { lo: refiners[1].lo, hi: refiners[1].hi },
+  );
+  return selectResultRoot(result, enclosure, zName, refiners, options.maxRefinements ?? 128);
+}
+
+/** Exact reciprocal of a nonzero real algebraic number. */
+export function inverseAlgebraicRoot(root, options = {}) {
+  if (!validateRoot(root)) throw new MathError("올바른 대수적 근이 필요해요.");
+  const sign = signAtAlgebraicRoot(root, Poly.var(root.variable));
+  if (sign === 0) throw new MathError("0인 대수적 수의 역수는 정의되지 않아요.");
+  if (sign === null) throw new MathError("대수적 수의 부호를 판정하지 못했어요.");
+  let current = root;
+  for (let i = 0; i < (options.maxRefinements ?? 128) &&
+      (current.lo.sign() === 0 || current.hi.sign() === 0 ||
+       current.lo.sign() !== current.hi.sign()); i++) current = refineRoot(current);
+  if (current.lo.sign() === 0 || current.hi.sign() === 0 ||
+      current.lo.sign() !== current.hi.sign())
+    throw new MathError("역수 계산을 위한 근 구간을 0에서 분리하지 못했어요.");
+  const zName = "__alg_z";
+  const u = Poly.var("__alg_u"), z = Poly.var(zName);
+  const p = polynomialFromCoefficients(coefficients(root.polynomial, root.variable), "__alg_u");
+  const relation = z.mul(u).sub(Poly.const(1));
+  const result = resultantIn(p, relation, "__alg_u", options);
+  const refiners = [current];
+  const interval = () => ({
+    lo: new Q(1n).div(refiners[0].hi),
+    hi: new Q(1n).div(refiners[0].lo),
+  });
+  return selectResultRoot(result, interval, zName, refiners, options.maxRefinements ?? 128);
+}
+
+export function verifyAlgebraicOperation(type, a, b, result, options = {}) {
+  try {
+    const expected = type === "add" ? addAlgebraicRoots(a, b, options)
+      : type === "multiply" ? multiplyAlgebraicRoots(a, b, options)
+      : type === "inverse" ? inverseAlgebraicRoot(a, options) : null;
+    return !!expected && compareAlgebraicRoots(expected, result) === 0;
+  } catch { return false; }
 }

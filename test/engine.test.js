@@ -9,7 +9,7 @@ import { kernelCheck } from "../public/engine/kernel.js";
 import { groebner } from "../public/engine/groebner.js";
 import { countRealRoots, univariateSignCells, sturmSequence } from "../public/engine/real.js";
 import { resultantIn, cadProjection } from "../public/engine/cad.js";
-import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots } from "../public/engine/algebraic.js";
+import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
 const one = (src) => {
   const rs = run(src);
@@ -208,6 +208,32 @@ test("대수적 실수는 유리수 격리 구간으로 표현하고 부호·대
   assert.equal(kernelCheck({ type: "algebraic-sign", root: sqrt2, target: x.sub(Poly.const(1)), sign: 1 }), true);
   assert.equal(kernelCheck({ type: "algebraic-sign", root: sqrt2, target: x.sub(Poly.const(1)), sign: -1 }), false);
   assert.equal(kernelCheck({ type: "algebraic-root", root: { ...sqrt2, lo: new Q(2n), hi: new Q(3n) } }), false);
+});
+
+test("대수적 실수의 합·곱·역수를 resultant로 정확히 계산하고 커널 검증", () => {
+  const x = Poly.var("x");
+  const sqrt2 = algebraicRoot(x.pow(2).sub(Poly.const(2)), "x", new Q(1n), new Q(2n));
+
+  const sum = addAlgebraicRoots(sqrt2, sqrt2);
+  const z = Poly.var("__alg_z");
+  const sqrt8 = algebraicRoot(z.pow(2).sub(Poly.const(8)), "__alg_z", new Q(2n), new Q(3n));
+  assert.equal(compareAlgebraicRoots(sum, sqrt8), 0);
+  assert.equal(kernelCheck({ type: "algebraic-add", left: sqrt2, right: sqrt2, result: sum }), true);
+
+  const product = multiplyAlgebraicRoots(sqrt2, sqrt2);
+  const two = algebraicRoot(z.sub(Poly.const(2)), "__alg_z", new Q(1n), new Q(3n));
+  assert.equal(compareAlgebraicRoots(product, two), 0);
+  assert.equal(kernelCheck({ type: "algebraic-multiply", left: sqrt2, right: sqrt2, result: product }), true);
+
+  const inverse = inverseAlgebraicRoot(sqrt2);
+  assert.equal(signAtAlgebraicRoot(inverse, z.pow(2).scale(new Q(2n)).sub(Poly.const(1))), 0);
+  assert.equal(kernelCheck({ type: "algebraic-inverse", input: sqrt2, result: inverse }), true);
+  assert.equal(kernelCheck({
+    type: "algebraic-inverse",
+    input: sqrt2,
+    result: { ...inverse, lo: new Q(1n), hi: new Q(2n) },
+  }), false);
+  assert.throws(() => inverseAlgebraicRoot(algebraicRoot(x, "x", new Q(-1n), new Q(1n))), /0인/);
 });
 
 test("Sturm 부호 분해 증명서는 커널이 독립 재계산하고 변조를 거부", () => {
