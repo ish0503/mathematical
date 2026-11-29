@@ -271,3 +271,34 @@ export function verifyAlgebraicOperation(type, a, b, result, options = {}) {
     return !!expected && compareAlgebraicRoots(expected, result) === 0;
   } catch { return false; }
 }
+
+
+/** Sort distinct algebraic roots and refine their intervals until they are disjoint. */
+export function orderAlgebraicRoots(roots, maxRefinements = 256) {
+  const sorted = [];
+  for (const root of roots) {
+    if (!validateRoot(root)) throw new MathError("올바른 대수적 근이 필요해요.");
+    let inserted = false;
+    for (let i = 0; i < sorted.length; i++) {
+      const cmp = compareAlgebraicRoots(root, sorted[i], maxRefinements);
+      if (cmp === null) throw new MathError("대수적 근의 순서를 판정하지 못했어요.");
+      if (cmp === 0) { inserted = true; break; }
+      if (cmp < 0) { sorted.splice(i, 0, root); inserted = true; break; }
+    }
+    if (!inserted) sorted.push(root);
+  }
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    let left = sorted[i], right = sorted[i + 1];
+    let separated = false;
+    for (let j = 0; j < maxRefinements; j++) {
+      if (left.hi.cmp(right.lo) < 0) { separated = true; break; }
+      left = refineRoot(left);
+      right = refineRoot(right);
+    }
+    if (!separated && left.hi.cmp(right.lo) < 0) separated = true;
+    if (!separated) throw new MathError("서로 다른 대수적 근의 구간을 분리하지 못했어요.");
+    sorted[i] = left;
+    sorted[i + 1] = right;
+  }
+  return sorted;
+}
