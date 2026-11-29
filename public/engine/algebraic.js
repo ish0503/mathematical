@@ -91,17 +91,16 @@ function validateRoot(root) {
 }
 function refineRoot(root) {
   const p = coefficients(root.polynomial, root.variable);
-  const mid = root.lo.add(root.hi).div(new Q(2n));
-  if (evaluate(p, mid).isZero()) {
-    // A rational root is represented by a narrow interval around that exact point.
-    const delta = new Q(1n, 2n ** 32n);
-    const lo = mid.sub(delta), hi = mid.add(delta);
-    if (countRootsOpen(p, lo, hi) === 1) return { ...root, lo, hi };
-    throw new MathError("유리수 근을 안정적인 격리 구간으로 바꾸지 못했어요.");
+  const degree = p.length - 1;
+  for (let den = 2; den <= degree + 3; den++) {
+    for (let num = 1; num < den; num++) {
+      const mid = root.lo.add(root.hi.sub(root.lo).mul(new Q(BigInt(num), BigInt(den))));
+      if (evaluate(p, mid).isZero()) continue;
+      const left = countRootsOpen(p, root.lo, mid);
+      if (left === 1) return { ...root, hi: mid };
+      if (left === 0 && countRootsOpen(p, mid, root.hi) === 1) return { ...root, lo: mid };
+    }
   }
-  const left = countRootsOpen(p, root.lo, mid);
-  if (left === 1) return { ...root, hi: mid };
-  if (left === 0 && countRootsOpen(p, mid, root.hi) === 1) return { ...root, lo: mid };
   throw new MathError("대수적 근 구간 세분화에 실패했어요.");
 }
 
