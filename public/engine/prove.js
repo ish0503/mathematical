@@ -10,6 +10,7 @@ import { groebner } from "./groebner.js";
 import { kernelCheck } from "./kernel.js";
 import { feasible } from "./lp.js";
 import { cadProveLinearNonnegative } from "./cad-linear.js";
+import { cadProve2DNonnegative } from "./cad-2d.js";
 
 // ---------- 가정 ----------
 /**
@@ -806,6 +807,13 @@ export function proveNonneg(f, strict, H = NO_HYPS) {
     explain.push("2변수 선형 그래프의 교차점을 기준으로 전체 실수 평면을 CAD 셀로 분해했어요.");
     explain.push("가정을 만족하는 모든 셀에서 목표식의 부호가 성립함을 커널이 재검증했어요.");
     return { ok: true, cert: cad.certificate, explain };
+  }
+  // 6) 일반 유리수 2변수 다항식: resultant projection + 대수적 섬유 CAD
+  const fullCad = cadProve2DNonnegative(T, strict, H);
+  if (fullCad?.proved && kernelCheck(fullCad.certificate)) {
+    explain.push("resultant 투영과 대수적 근 격리를 사용해 전체 2차원 실수 평면을 부호 불변 CAD 셀로 분해했어요.");
+    explain.push("가정을 만족하는 모든 셀에서 목표식의 부호가 성립하는지 검증 커널이 다시 확인했어요.");
+    return { ok: true, cert: fullCad.certificate, explain };
   }
   return { ok: false, explain };
 }
