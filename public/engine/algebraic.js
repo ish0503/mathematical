@@ -234,7 +234,7 @@ export function multiplyAlgebraicRoots(a, b, options = {}) {
     { lo: refiners[0].lo, hi: refiners[0].hi },
     { lo: refiners[1].lo, hi: refiners[1].hi },
   );
-  return selectResultRoot(result, enclosure(), zName, refiners, options.maxRefinements ?? 128);
+  return selectResultRoot(result, enclosure, zName, refiners, options.maxRefinements ?? 128);
 }
 
 /** Exact reciprocal of a nonzero real algebraic number. */
