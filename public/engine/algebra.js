@@ -1,7 +1,7 @@
 // 식 나무(AST) -> 표준형(RF) 변환, 숫자 계산, 미분.
 // 계산하다가 생기는 정의역 조건(분모 ≠ 0, √ 안 ≥ 0, 로그 안 > 0)을 scope.conds 에 모읍니다.
 import { Q, MathError, bgcd } from "./rational.js";
-import { Poly, RF, atoms, isAtom, makeAtom, rootRF, rootConst, NUMERIC_FNS } from "./poly.js";
+import { Poly, RF, atoms, isAtom, makeAtom, rootRF, rootConst, NUMERIC_FNS, IMAG } from "./poly.js";
 import { BUILTIN_FUNCS } from "./parser.js";
 import { toText, polyToAst, rfText } from "./printer.js";
 import { sinCos, expRF, lnRF, lnAbsRF, setLabeler } from "./transc.js";
@@ -20,6 +20,13 @@ export function makeScope(defs = new Map()) {
 /** 정의역 조건 기록: rf (op) 0, op ∈ "≠", "≥", ">" */
 export function addCond(scope, rf, op) {
   if (!scope.conds || rf.isConst()) return;
+  if (hasImag(rf)) {
+    // 복소수 a + bi ≠ 0 ⇔ a² + b² ≠ 0. 부등식 조건은 복소수에 의미가 없으니 생략
+    if (op !== "≠") return;
+    const [A, B] = reIm(rf);
+    rf = A.mul(A).add(B.mul(B));
+    if (rf.isConst()) return;
+  }
   // 부호가 정해진 꼴(제곱 등)은 생략하지 않고 그대로 기록. 중복은 키로 제거
   let r = rf;
   if (op === "≠") r = new RF(rf.num); // 분모의 분자 부분만 0이 아니면 됨
@@ -93,9 +100,29 @@ export function powRF(a, e, scope) {
       if (a.constValue().isOne()) return RF.const(1);
       return expRF(a.constValue(), e);
     }
+    // 밑에도 지수에도 문자: (밑)^(지수의 문자 부분) 을 하나의 원자로, 정수 상수 부분은 따로 곱함
+    // 그래서 z^(n+1) = z^n · z 가 되어 귀납법에 쓸 수 있어요.
+    if (e.isPoly()) {
+      const E = e.num.scale(Q.ONE.div(e.den.constValue()));
+      const c0 = E.terms.get("")?.c || Q.ZERO;
+      if (c0.isInt()) {
+        const R = new RF(E.sub(Poly.const(c0)));
+        const name = makeAtom("vpow", a, `(${rfText(a)})^(${rfText(R)})`, { expo: R, eval: (vals) => Math.pow(a.evalNum(vals), R.evalNum(vals)) });
+        const rest = c0.isZero() ? RF.const(1) : powRF(a, RF.const(c0), scope);
+        return RF.var(name).mul(rest);
+      }
+    }
     throw new MathError("밑에 문자가 있고 지수에도 문자가 있는 거듭제곱(예: x^n)은 아직 기호로 계산하지 못해요.", "값을 넣어 계산해 보세요.");
   }
   const q = e.constValue();
+  if (q.isInt() && a.num.terms.size === 1 && a.den.isConst() && a.num.vars(true).size === 1 && a.num.vars(true).has(IMAG)) {
+    // (c·i)^n : i 의 거듭제곱은 4 주기
+    const [t] = a.num.sortedTerms();
+    const k = Number(((q.n % 4n) + 4n) % 4n);
+    const ik = [RF.const(1), RF.var(IMAG), RF.const(-1), RF.var(IMAG).neg()][k];
+    const c = t.c.div(a.den.constValue());
+    return (c.isOne() ? RF.const(1) : powRF(RF.const(c), e, scope)).mul(ik);
+  }
   if (q.isInt()) {
     if (q.n > 2000n || q.n < -2000n) throw new MathError("지수가 너무 커요.");
     if (a.isZero() && q.n < 0n) throw new MathError("0의 음수 거듭제곱은 정의되지 않아요.");
@@ -166,6 +193,8 @@ function callAlg(n, scope) {
   switch (fn) {
     case "sqrt":
       need(1);
+      // √(음수) = i·√(양수)
+      if (args[0].isConst() && args[0].constValue().sign() < 0) return RF.var(IMAG).mul(rootRF(2, args[0].neg(), labelOfPoly));
       addCond(scope, args[0], "≥");
       return rootRF(2, args[0], labelOfPoly);
     case "cbrt":
@@ -180,8 +209,20 @@ function callAlg(n, scope) {
     }
     case "factorial":
       return RF.const(new Q(factorialBig(constInt(args[0], "계승(!)"))));
+    case "re":
+    case "im":
+    case "conj": {
+      need(1);
+      const [A, B] = reIm(args[0]);
+      return fn === "re" ? A : fn === "im" ? B : A.sub(B.mul(RF.var(IMAG)));
+    }
     case "abs":
       need(1);
+      if (hasImag(args[0])) {
+        // |a + bi| = √(a² + b²)  (a, b 는 실수로 봄)
+        const [A, B] = reIm(args[0]);
+        return rootRF(2, A.mul(A).add(B.mul(B)), labelOfPoly);
+      }
       if (args[0].isConst()) return RF.const(args[0].constValue().abs());
       return atomOf("abs", args[0]);
     case "gcd":
@@ -281,6 +322,16 @@ function callAlg(n, scope) {
   throw new MathError(`'${n.name}' 라는 함수는 아직 정의되지 않았어요.`, `먼저 '정의 ${n.name}(x) = ...' 처럼 정의해 보세요.`);
 }
 
+/** 복소수 a + bi 를 [a, b] 로 (문자와 원자는 실수로 봄) */
+export function hasImag(rf) {
+  return [...rf.num.vars(true), ...rf.den.vars(true)].includes(IMAG);
+}
+export function reIm(rf) {
+  const cs = rf.num.coeffsIn(IMAG);
+  const den = new RF(rf.den);
+  return [new RF(cs[0] || new Poly()).div(den), new RF(cs[1] || new Poly()).div(den)];
+}
+
 function atomOf(fn, arg) {
   return RF.var(makeAtom(fn, arg, rfText(arg)));
 }
@@ -311,7 +362,7 @@ function sumAlg(n, scope) {
   // 다항식 항이면 닫힌 꼴 (보간): F(m) = Σ_{k=1}^{m} f(k)
   const kVar = "\u0002" + k;
   const f = inner(RF.var(kVar));
-  if (f.isPoly() && ![...f.num.vars(true)].some((v) => isAtom(v) && atoms.get(v).arg.vars().has(kVar))) {
+  if (f.isPoly() && ![...f.num.vars(true)].some((v) => isAtom(v) && (atoms.get(v).arg.vars().has(kVar) || (atoms.get(v).expo && atoms.get(v).expo.vars().has(kVar))))) {
     const d = f.num.degreeIn(kVar);
     if (d <= 12) {
       const vals = [RF.const(0)];
@@ -373,6 +424,7 @@ export function evalNum(n, scope, values = {}) {
       if (d && !d.params.length) return withDepth(scope, () => evalNum(d.body, scope, {}));
       if (n.name === "π") return Math.PI;
       if (n.name === "e") return Math.E;
+      if (n.name === "ⅈ") throw new MathError("허수 i 가 들어간 식은 숫자 근삿값을 구하지 못해요.");
       throw new MathError(`${n.name} 의 값을 몰라서 숫자로 계산할 수 없어요.`);
     }
     case "neg":
@@ -453,7 +505,7 @@ function derivAtom(name, v) {
   const u = at.arg;
   const self = RF.var(name);
   if (at.fn === "sum") throw new MathError("합(Σ)의 미분은 지원하지 않아요.");
-  if (at.fn === "pow") throw new MathError("이런 꼴의 거듭제곱은 미분하지 못해요.");
+  if (at.fn === "pow" || at.fn === "vpow") throw new MathError("이런 꼴의 거듭제곱은 미분하지 못해요.");
   const du = derivRF(u, v);
   if (du.isZero()) return RF.const(0);
   switch (at.fn) {

@@ -7,6 +7,14 @@ export const BUILTIN_FUNCS = {
   루트: "sqrt",
   abs: "abs",
   절댓값: "abs",
+  Re: "re",
+  re: "re",
+  실수부: "re",
+  Im: "im",
+  im: "im",
+  허수부: "im",
+  conj: "conj",
+  켤레: "conj",
   sin: "sin",
   cos: "cos",
   tan: "tan",
@@ -41,12 +49,12 @@ export const BUILTIN_FUNCS = {
   Σ: "sum",
 };
 
-export const CONSTANTS = { pi: "π", π: "π", e: "e", 파이: "π" };
+export const CONSTANTS = { pi: "π", π: "π", e: "e", 파이: "π", i: "ⅈ", ⅈ: "ⅈ" };
 
 const SUPERSCRIPTS = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁻": "-" };
 
 const isIdStart = (ch) => /[A-Za-z_Ͱ-Ͽ가-힣]/.test(ch);
-const isIdChar = (ch) => /[A-Za-z0-9_Ͱ-Ͽ가-힣']/.test(ch);
+const isIdChar = (ch) => ch !== "π" && /[A-Za-z0-9_Ͱ-Ͽ가-힣']/.test(ch);
 
 export function tokenize(src) {
   const out = [];
@@ -68,7 +76,7 @@ export function tokenize(src) {
     }
     if (isIdStart(ch)) {
       let j = i + 1;
-      while (j < src.length && isIdChar(src[j])) j++;
+      while (ch !== "π" && j < src.length && isIdChar(src[j])) j++;
       out.push({ t: "id", v: src.slice(i, j), pos: start });
       i = j;
       continue;

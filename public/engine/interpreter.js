@@ -1,7 +1,7 @@
 // 사용자가 쓴 글(여러 줄)을 한 줄씩 읽고 실행합니다.
 import { Q, MathError, primeFactors } from "./rational.js";
 import { parse, splitTopLevel, BUILTIN_FUNCS, CONSTANTS } from "./parser.js";
-import { toAlg, evalNum, makeScope, derivRF } from "./algebra.js";
+import { toAlg, evalNum, makeScope, derivRF, hasImag } from "./algebra.js";
 import { toHtml, toText, rfHtml, rfText, rfToAst, fmtNum } from "./printer.js";
 import { factorPoly, factorAst, solveEquations, rootHtml, solveUni } from "./solve.js";
 import { toCoeffArray, fromCoeffArray, isAtom, RF, atoms } from "./poly.js";
@@ -315,7 +315,7 @@ function doCompute(line, rest, scope, P) {
   }
   r.text = rfText(value);
   r.lean = { compute: { ast: shown, value, assigns: assigns.size } };
-  const vars = [...value.vars()].filter((v) => v !== "π" && v !== "e");
+  const vars = [...value.vars()].filter((v) => v !== "π" && v !== "e" && v !== "ⅈ");
   if (!vars.length) {
     const x = value.evalNum({});
     if (!(value.isConst() && value.constValue().isInt()) && isFinite(x)) r.title += ` <span class="approx">≈ ${fmtNum(x)}</span>`;
@@ -444,7 +444,7 @@ function doDiff(line, rest, scope, P) {
   const ast = P(rest);
   const f = toAlg(ast, scope);
   if (!v) {
-    const vars = [...f.vars()].filter((w) => w !== "π" && w !== "e");
+    const vars = [...f.vars()].filter((w) => w !== "π" && w !== "e" && w !== "ⅈ");
     v = vars.includes("x") ? "x" : vars.sort()[0] || "x";
   }
   const d = derivRF(f, v);
@@ -458,7 +458,7 @@ function doDiff(line, rest, scope, P) {
 // ---------- 적분 ----------
 function pickVarOf(f, v) {
   if (v) return v;
-  const vars = [...f.vars()].filter((w) => w !== "π" && w !== "e");
+  const vars = [...f.vars()].filter((w) => w !== "π" && w !== "e" && w !== "ⅈ");
   return vars.includes("x") ? "x" : vars.sort()[0] || "x";
 }
 
@@ -504,7 +504,7 @@ function doIntegral(line, rest, scope, P) {
   const a = toAlg(aAst, scope);
   const b = toAlg(bAst, scope);
   if (dep_(a, v) || dep_(b, v) || a.vars().size - (a.vars().has("π") ? 1 : 0) - (a.vars().has("e") ? 1 : 0) > 0)
-    if ([...a.vars(), ...b.vars()].some((w) => w !== "π" && w !== "e")) throw new MathError("적분 구간은 숫자로 써 주세요.");
+    if ([...a.vars(), ...b.vars()].some((w) => w !== "π" && w !== "e" && w !== "ⅈ")) throw new MathError("적분 구간은 숫자로 써 주세요.");
   const { F, how, steps, value, Fa, Fb } = definite(f, v, a, b, scope);
   const num = simpson(f, v, a.evalNum({}), b.evalNum({}));
   const val = value.evalNum({});
@@ -534,14 +534,12 @@ function doLimit(line, rest, scope, P) {
   while (core.type === "paren") core = core.arg;
   let f;
   let viaExp = false;
-  try {
-    f = toAlg(ast, { ...scope, conds: new Map() });
-  } catch (e) {
-    // f^g (밑과 지수 모두 문자) -> e^(g·ln f) 로 바꿔서
-    if (!(core.type === "bin" && core.op === "^")) throw e;
+  const hasV = (x) => !!x && typeof x === "object" && ((x.type === "var" && x.name === m[1]) || ["left", "right", "arg"].some((k) => hasV(x[k])) || (x.args || []).some(hasV));
+  if (core.type === "bin" && core.op === "^" && hasV(core.left) && hasV(core.right)) {
+    // f^g (밑과 지수 모두 변수) -> e^(g·ln f) 로 바꿔서
     f = toAlg({ type: "bin", op: "*", left: core.right, right: { type: "call", name: "ln", args: [core.left] } }, { ...scope, conds: new Map() });
     viaExp = true;
-  }
+  } else f = toAlg(ast, { ...scope, conds: new Map() });
   let a;
   let aHtml;
   if (/^[+]?(∞|무한|inf(inity)?|oo)$/.test(aStr)) {
@@ -600,7 +598,7 @@ function doCheck(line, rest, scope, P) {
 function checkRel(line, ast, scope) {
   const L = toAlg(ast.left, scope);
   const R = toAlg(ast.right, scope);
-  const vars = [...L.sub(R).vars()].filter((v) => v !== "π" && v !== "e");
+  const vars = [...L.sub(R).vars()].filter((v) => v !== "π" && v !== "e" && v !== "ⅈ");
   if (ast.op === "=" || ast.op === "≠") {
     const c = checkEqual(L, R);
     const eq = c.ok;
@@ -625,6 +623,7 @@ function checkRel(line, ast, scope) {
     return r;
   }
   // 부등식
+  if (hasImag(L.sub(R))) throw new MathError("허수 i 가 남아 있는 식은 크기를 비교할 수 없어요.", "복소수는 대소 관계가 없어요. |z| 나 Re(z) 로 비교해 보세요.");
   if (!vars.length) {
     const d = L.sub(R);
     let s;
@@ -694,6 +693,7 @@ function doAutoProve(line, rest, scope, P, hypAsts, name, theorems) {
     return r;
   }
   if (ast.op === "≠") throw new MathError("≠ 는 증명 대신 '확인' 을 써 주세요.");
+  if (hasImag(toAlg(ast.left, scope).sub(toAlg(ast.right, scope)))) throw new MathError("허수 i 가 남아 있는 식은 크기를 비교할 수 없어요.", "복소수는 대소 관계가 없어요. |z| 나 Re(z) 로 비교해 보세요.");
   const pr = autoProveIneq(ast.left, ast.op, ast.right, scope, H);
   if (!pr.ok) {
     const n = inductionVar(ast, scope);
@@ -720,7 +720,7 @@ function inductionVar(ast, scope) {
       const a = x.args[2];
       if (b.type === "var") found = { n: b.name, start: a.type === "num" && a.value.isInt() ? Number(a.value.n) : 0 };
     }
-    if (x.type === "bin" && x.op === "^" && x.right.type === "var" && x.left.type === "num") found = { n: x.right.name, start: 0 };
+    if (x.type === "bin" && x.op === "^" && x.right.type === "var" && !["π", "e", "ⅈ"].includes(x.right.name)) found = { n: x.right.name, start: 0 };
     for (const k of ["left", "right", "arg"]) walk(x[k]);
     (x.args || []).forEach(walk);
   };
@@ -1027,7 +1027,7 @@ function collectVars(goal) {
   const out = [];
   const walk = (x) => {
     if (!x) return;
-    if (x.type === "var" && x.name !== "π" && x.name !== "e") out.push(x.name);
+    if (x.type === "var" && x.name !== "π" && x.name !== "e" && x.name !== "ⅈ") out.push(x.name);
     for (const k of ["left", "right", "arg", "body"]) walk(x[k]);
     (x.args || []).forEach(walk);
   };
@@ -1361,7 +1361,7 @@ function doPlot(line, rest, scope, P, defs) {
     }
     let v = plotVar;
     if (!v) {
-      const vars = alg ? [...alg.vars()].filter((w) => w !== "π" && w !== "e") : [];
+      const vars = alg ? [...alg.vars()].filter((w) => w !== "π" && w !== "e" && w !== "ⅈ") : [];
       if (vars.length > 1) throw new MathError(`그래프는 변수가 하나인 식만 그릴 수 있어요. (지금: ${vars.join(", ")})`);
       v = vars[0] || "x";
     }

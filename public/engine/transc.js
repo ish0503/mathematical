@@ -2,7 +2,7 @@
 // sin, cos 은 "기본 각"의 sin/cos 원자로 펼치고 sin² = 1 − cos² 로 줄입니다.
 // 그래서 sin²x + cos²x = 1, sin 2x = 2 sin x cos x, sin(x + y) 공식 같은 항등식을 정확히 판정할 수 있어요.
 import { Q, MathError, primeFactors } from "./rational.js";
-import { Poly, RF, makeAtom, atoms, isAtom, rootConst, rootRF } from "./poly.js";
+import { Poly, RF, makeAtom, atoms, isAtom, rootConst, rootRF, IMAG } from "./poly.js";
 
 let labelOf = null; // printer 와의 순환 import 를 피하려고 algebra.js 가 넣어 줌
 export function setLabeler(f) {
@@ -96,6 +96,17 @@ export function expRF(base, x) {
     return new RF(Poly.var(makeAtom("pow", x, `${base === "e" ? "e" : base.toString()}^(${lab(x)})`, { base })));
   }
   const P = x.num.scale(Q.ONE.div(x.den.constValue()));
+  // 오일러 공식: e^(a + ib) = e^a (cos b + i sin b)
+  if ([...P.vars(true)].includes(IMAG)) {
+    const cs = P.coeffsIn(IMAG);
+    const re = new RF(cs[0]);
+    let im = new RF(cs[1] || new Poly());
+    if (base !== "e") im = im.mul(lnRF(RF.const(base), () => ({ content: Q.ONE, factors: [] }), () => {}));
+    const sc = sinCos(im);
+    if (!sc) throw new MathError("이 꼴의 복소 지수는 아직 계산하지 못해요.");
+    const [S, C] = sc;
+    return expRF(base, re).mul(C.add(S.mul(RF.var(IMAG))));
+  }
   let out = RF.const(1);
   const primes = base === "e" ? [["e", 1]] : (() => {
     const fs = [];

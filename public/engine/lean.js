@@ -42,7 +42,10 @@ export function leanExpr(n, ctx = {}, prec = 0) {
       return wrap(`${q.n < 0n ? "-" : ""}${q.n < 0n ? -q.n : q.n} / ${q.d}`, 3);
     }
     case "var":
-      if (n.name === "e") return "Real.exp 1";
+      if (n.name === "ⅈ") return "Complex.I";
+      if (n.name === "e") return ctx.complex ? "Complex.exp 1" : "Real.exp 1";
+      if (ctx.inExp) return identName(n.name);
+      if (ctx.complex && !ctx.inNat) return `(${identName(n.name)} : ℂ)`;
       if (nat.has(n.name) && !ctx.inNat) return `(${identName(n.name)} : ℝ)`;
       return identName(n.name);
     case "paren":
@@ -56,7 +59,13 @@ export function leanExpr(n, ctx = {}, prec = 0) {
       if (op === "*" || op === "·") return wrap(`${leanExpr(left, ctx, 3)} * ${leanExpr(right, ctx, 4)}`, 3);
       if (op === "/") return wrap(`${leanExpr(left, ctx, 3)} / ${leanExpr(right, ctx, 4)}`, 3);
       if (op === "^") {
-        if (left.type === "var" && left.name === "e") return wrap(`Real.exp ${leanExpr(right, ctx, 9)}`, 8);
+        if (left.type === "var" && left.name === "e") return wrap(`${ctx.complex ? "Complex" : "Real"}.exp ${leanExpr(right, ctx, 9)}`, 8);
+        if (ctx.complex) {
+          let r0 = right;
+          while (r0.type === "paren") r0 = r0.arg;
+          if (r0.type === "var" || (r0.type === "num" && r0.value.d === 1n && r0.value.n >= 0n))
+            return wrap(`${leanExpr(left, ctx, 6)} ^ ${leanExpr(r0, { ...ctx, inExp: true }, 9)}`, 5);
+        }
         let r = right;
         while (r.type === "paren") r = r.arg;
         const negInt = r.type === "neg" && r.arg.type === "num" && r.arg.value.d === 1n;
@@ -72,6 +81,11 @@ export function leanExpr(n, ctx = {}, prec = 0) {
       const a = n.args;
       const arg = (i, p = 9) => leanExpr(a[i], ctx, p);
       if (name === "abs") return `|${leanExpr(a[0], ctx, 0)}|`;
+      if (ctx.complex && ["sin", "cos", "tan", "exp"].includes(name)) return wrap(`Complex.${name} ${arg(0)}`, 8);
+      if (ctx.complex && name === "abs") return wrap(`Complex.abs ${arg(0)}`, 8);
+      if (name === "conj") return wrap(`(starRingEnd ℂ) ${arg(0)}`, 8);
+      if (name === "re" || name === "Re" || name === "실수부") return `(${leanExpr(a[0], ctx, 0)}).re`;
+      if (name === "im" || name === "Im" || name === "허수부") return `(${leanExpr(a[0], ctx, 0)}).im`;
       if (FN[name]) return wrap(`${FN[name]} ${arg(0)}`, 8);
       if (name === "log") return wrap(`Real.logb 10 ${arg(0)}`, 8);
       if (name === "log2") return wrap(`Real.logb 2 ${arg(0)}`, 8);
@@ -95,7 +109,7 @@ export function leanExpr(n, ctx = {}, prec = 0) {
       // 숫자만 있으면 자연수로 읽히지 않도록 ℝ 로 못박음
       const l = leanExpr(n.left, ctx, 1);
       const noVar = collectVars(n, new Map()).size === 0;
-      return `${noVar ? `(${l} : ℝ)` : l} ${op} ${leanExpr(n.right, ctx, 1)}`;
+      return `${noVar ? `(${l} : ${ctx.complex ? "ℂ" : "ℝ"})` : l} ${op} ${leanExpr(n.right, ctx, 1)}`;
     }
     case "and":
       return n.parts.map((p) => leanExpr(p, ctx, 1)).join(" ∧ ");
@@ -106,7 +120,7 @@ export function leanExpr(n, ctx = {}, prec = 0) {
 function collectVars(n, defs, out = new Set(), bound = new Set()) {
   if (!n || typeof n !== "object") return out;
   if (n.type === "var") {
-    if (!defs.has(n.name) && n.name !== "π" && n.name !== "e" && !bound.has(n.name)) out.add(n.name);
+    if (!defs.has(n.name) && n.name !== "π" && n.name !== "e" && n.name !== "ⅈ" && !bound.has(n.name)) out.add(n.name);
     return out;
   }
   if (n.type === "call" && ["sum", "합", "Σ"].includes(n.name) && n.args[1]?.type === "var") {
@@ -186,9 +200,22 @@ function nonnegProof(h, name) {
 }
 
 /** 관계식 하나에 대한 전술. { lines: string[], sure: boolean, note } */
+const astJson = (x) => JSON.stringify(x, (k, v) => (typeof v === "bigint" ? String(v) : v));
+
 function tacticFor(info, defs, ctx, hypNames) {
   const scope = makeScope(defs);
   const ast = info.ast;
+  if (ctx.complex) {
+    const txt = astJson(ast);
+    if (/"name":"e"/.test(txt) && /"name":"π"/.test(txt) && ast.op === "=")
+      return { lines: ["rw [mul_comm]", "simp [Complex.exp_pi_mul_I]"], sure: false, note: "오일러 등식: Mathlib 의 Complex.exp_pi_mul_I (exp (π * I) = -1) 을 써요.", conds: [] };
+    return {
+      lines: ["sorry"],
+      sure: false,
+      note: "복소수 명제예요. Complex.ext_iff, Complex.I_sq, Complex.exp_mul_I (오일러 공식), Complex.cos_add_sin_mul_I_pow (드무아브르) 같은 정리로 채워 보세요.",
+      conds: [],
+    };
+  }
   const L = toAlg(ast.left, scope);
   const R = toAlg(ast.right, scope);
   const hyps = (info.hyps || []).map((h) => ({ left: toAlg(h.left, scope), right: toAlg(h.right, scope), op: h.op }));
@@ -386,7 +413,7 @@ export function toLean(results, { title = "수학노트" } = {}) {
       continue;
     }
     if (!L.ast || L.ast.type !== "rel") continue;
-    const ctx = { nat: new Set(L.induction ? [L.induction.n] : []) };
+    const ctx = { nat: new Set(L.induction ? [L.induction.n] : []), complex: /"name":"ⅈ"/.test(astJson([L.ast, L.hyps || []])) };
     for (const sm of astInfo(L.ast, defs).sums) {
       let hi = sm.args[3];
       while (hi.type === "paren") hi = hi.arg;

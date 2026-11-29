@@ -179,3 +179,21 @@ test("그래프 점은 정확한 값", () => {
   assert.ok(labels.includes("(1, −2)"));
   assert.equal(one("그래프 sin(x), x = -2π..2π").graph.piTicks, true);
 });
+
+test("복소수와 오일러 등식", () => {
+  assert.equal(one("계산 (1 + i)^2").text, "2i");
+  assert.equal(one("계산 (2 + 3i)/(1 - i)").text, "-1/2 + 5i/2");
+  assert.equal(one("계산 i^2023").text, "-i");
+  assert.equal(one("계산 √(-4)").text, "2i");
+  assert.equal(one("계산 |3 + 4i|").text, "5");
+  for (const s of ["자동증명 e^(iπ) + 1 = 0", "확인 e^(ix) = cos(x) + i sin(x)", "확인 1 + e^(2πi/3) + e^(4πi/3) = 0"]) {
+    const r = one(s);
+    assert.equal(r.status, "ok", s);
+    assert.equal(r.trust, "kernel", s);
+  }
+  const dm = one("자동증명 (cos(x) + i sin(x))^n = cos(n x) + i sin(n x)");
+  assert.equal(dm.status, "ok");
+  assert.match(dm.title, /귀납법/);
+  assert.equal(one("확인 i > 0").status, "err");
+  assert.equal(one("확인 (1+i)^2 = 2").status, "err");
+});

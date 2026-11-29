@@ -13,7 +13,7 @@ const NOTES = "mathnote:notes";
 const CUR = "mathnote:current";
 const VIEW = "mathnote:view";
 
-const KEYS = ["²", "³", "√", "π", "·", "÷", "≤", "≥", "≠", "→", "∞", "|x|", "n!"];
+const KEYS = ["²", "³", "√", "π", "i", "·", "÷", "≤", "≥", "≠", "→", "∞", "|x|", "n!"];
 const KEY_INSERT = { "|x|": "|", "n!": "!" };
 
 // ---------- 저장 ----------

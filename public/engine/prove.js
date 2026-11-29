@@ -64,7 +64,7 @@ export function buildHyps(hyps) {
 export const NO_HYPS = buildHyps([]);
 
 function freeVars(rf) {
-  return [...rf.vars()].filter((v) => v !== "π" && v !== "e");
+  return [...rf.vars()].filter((v) => v !== "π" && v !== "e" && v !== "ⅈ");
 }
 
 /** 수치 검사: 무작위 값 여러 개에서 같은지 (증명이 아님) */

@@ -50,6 +50,11 @@ function varNode(v) {
         return { type: "call", name: "합", args: [at.fAst, { type: "var", name: at.k }, rfToAst(at.a), rfToAst(at.b)] };
       case "pow":
         return { type: "var", name: at.label };
+      case "vpow":
+        {
+          const b = rfToAst(at.arg);
+          return { type: "bin", op: "^", left: b.type === "var" || (b.type === "num" && b.value.sign() > 0) ? b : { type: "paren", arg: b }, right: rfToAst(at.expo) };
+        }
     }
     return { type: "call", name: at.fn, args: [rfToAst(at.arg)] };
   }
@@ -57,14 +62,16 @@ function varNode(v) {
 }
 
 export function polyToAst(p) {
-  const terms = p.sortedTerms();
+  const hasI = (t) => t.m.some(([v]) => v === "ⅈ");
+  // 실수 부분을 앞에, i 가 붙은 항을 뒤에: 2 + 3i, cos x + i sin x
+  const terms = [...p.sortedTerms()].sort((a, b) => hasI(a) - hasI(b));
   if (!terms.length) return { type: "num", value: Q.ZERO };
   let out = null;
   for (const { m, c } of terms) {
     const neg = c.sign() < 0;
     const a = c.abs();
     // 변수를 앞에, 원자(√2 등)를 뒤에
-    const rank = (v) => (isAtom(v) ? (atoms.get(v).fn === "root" ? 3 : 2) : v === "π" || v === "e" ? 0 : 1);
+    const rank = (v) => (isAtom(v) ? (atoms.get(v).fn === "root" ? 3 : 2) : v === "π" || v === "e" ? 0 : v === "ⅈ" ? 0.5 : 1);
     // 숫자의 거듭제곱근은 하나로 합쳐 보여줌: √2·√3 -> √6
     const constRoots = new Map();
     const others = [];
@@ -164,6 +171,7 @@ function render(n, html) {
     return precOf(child) < minPrec ? `(${s})` : s;
   };
   const V = (name) => {
+    if (name === "ⅈ") return html ? `<span class="v imag">i</span>` : "i";
     if (!html) return name;
     if (/^[A-Za-z]/.test(name)) return `<i>${esc(name)}</i>`;
     return `<span class="v">${esc(name)}</span>`;

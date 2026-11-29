@@ -7,6 +7,8 @@ const SEP = "\u0000";
 // ---------- 원자(atom): √(...) 나 sin(x) 처럼 더 줄일 수 없는 덩어리 ----------
 // 원자 이름 -> { fn: "sqrt" | "sin" | ..., arg: RF, label: 보기용 이름 }
 export const atoms = new Map();
+/** 허수 단위 i (i² = −1) 의 내부 이름 */
+export const IMAG = "ⅈ";
 export const ATOM_PREFIX = "\u0001";
 
 export function isAtom(name) {
@@ -145,9 +147,11 @@ export class Poly {
   _reduceAtoms() {
     const needs = (v, e) => {
       const at = atoms.get(v);
+      if (v === IMAG) return e >= 2;
       if (!at) return false;
       if (at.fn === "root") return e >= at.n;
       if (at.fn === "sin") return e >= 2;
+      if (at.fn === "abs") return e >= 2 && at.arg.isPoly(); // 실수 u 에 대해 |u|² = u²
       return false;
     };
     let changed = false;
@@ -167,7 +171,18 @@ export class Poly {
           rest.push([v, e]);
           continue;
         }
+        if (v === IMAG) {
+          // i² = −1
+          if (Math.floor(e / 2) % 2) factor = factor.neg();
+          if (e % 2) rest.push([v, 1]);
+          continue;
+        }
         const at = atoms.get(v);
+        if (at.fn === "abs") {
+          factor = factor.mul(at.arg.num.scale(Q.ONE.div(at.arg.den.constValue())).pow(2 * Math.floor(e / 2)));
+          if (e % 2) rest.push([v, 1]);
+          continue;
+        }
         if (at.fn === "root") {
           factor = factor.mul(at.arg.num.pow(Math.floor(e / at.n)));
           if (e % at.n) rest.push([v, e % at.n]);
@@ -392,6 +407,11 @@ export class RF {
     if (den.isZero()) throw new MathError("0으로 나눌 수 없어요.", "분모가 0이 되는 식이에요.");
     if (num.isZero()) return new RF(new Poly());
     if (den.isConst()) return new RF(num.scale(Q.ONE.div(den.constValue())));
+    // 분모에 i 가 있으면 켤레(i → −i)를 곱해서 분모를 실수로
+    if ([...den.vars(true)].includes(IMAG)) {
+      const conj = den.subst(IMAG, Poly.var(IMAG).neg());
+      return RF.of(num.mul(conj), den.mul(conj));
+    }
     const q = divExact(num, den);
     if (q) return new RF(q);
     // 한 변수끼리면 최대공약수로 약분

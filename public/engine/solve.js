@@ -423,7 +423,7 @@ export function solveEquations(eqs, hintVar) {
     }
     polys.push(clearDenoms(d.num));
   }
-  const allVars = [...new Set(polys.flatMap((p) => [...p.vars()]))].filter((v) => v !== "π" && v !== "e");
+  const allVars = [...new Set(polys.flatMap((p) => [...p.vars()]))].filter((v) => v !== "π" && v !== "e" && v !== "ⅈ");
   if (eqs.length === 1) {
     const P = polys[0];
     const vars = allVars;
