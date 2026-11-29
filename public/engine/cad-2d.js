@@ -1,7 +1,7 @@
 // Complete sign-invariant 2D CAD for rational polynomials, using exact algebraic fibers.
 import { Poly, isAtom } from "./poly.js";
 import { Q, MathError } from "./rational.js";
-import { cadProjection } from "./cad.js";
+import { projectOne } from "./cad.js";
 import { univariateSignCells } from "./real.js";
 import { algebraicRoots, orderAlgebraicRoots, compareAlgebraicRoots, signAtAlgebraicRoot } from "./algebraic.js";
 import { cadLiftAlgebraicFiber } from "./cad-algebraic-fiber.js";
@@ -95,8 +95,15 @@ export function cadDecompose2D(polynomials, baseVariable, liftVariable, options 
       isAtom(baseVariable) || isAtom(liftVariable) ||
       polynomials.some((p) => !isRationalBivariate(p, baseVariable, liftVariable)))
     throw new MathError("2차원 CAD에는 두 일반 변수의 유리수 다항식 목록이 필요해요.");
-  const projection = cadProjection(polynomials, [baseVariable, liftVariable], options);
-  const basePolynomials = uniquePolynomials(projection.levels[0]?.polynomials || []);
+  // A 2D CAD needs one projection step (eliminate y); the remaining x-axis
+  // is decomposed directly by exact univariate Sturm isolation.
+  const projected = projectOne(polynomials, liftVariable, options);
+  const projection = {
+    variableOrder: [baseVariable, liftVariable],
+    levels: [{ eliminated: liftVariable, polynomials: projected }],
+    base: projected,
+  };
+  const basePolynomials = uniquePolynomials(projected);
   const baseRoots = [];
   const baseDecompositions = basePolynomials.map((p) => {
     const d = univariateSignCells(p, baseVariable, options.maxDepth ?? 100);
