@@ -12,6 +12,7 @@ import { resultantIn, cadProjection } from "../public/engine/cad.js";
 import { cadLiftRationalFiber } from "../public/engine/cad-lift.js";
 import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
 import { isolateAlgebraicFiberRoots } from "../public/engine/algebraic-field.js";
+import { cadLiftAlgebraicFiber } from "../public/engine/cad-algebraic-fiber.js";
 import { cadLinearGraphArrangement, cadProveLinearNonnegative } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
@@ -236,6 +237,31 @@ test("2변수 선형 그래프 CAD는 교차점 전체를 분해하고 모든 �
   };
   assert.equal(kernelCheck(tampered), false);
   assert.throws(() => cadLinearGraphArrangement([y.pow(2).sub(x)], "x", "y"), /y - g\(x\)|꼴/);
+});
+
+test("대수적 기저점에서 고차 다항식 여러 개를 합쳐 CAD 섬유를 구성", () => {
+  const x = Poly.var("x"), y = Poly.var("y");
+  const base = algebraicRoot(x.pow(2).sub(Poly.const(2)), "x", new Q(1n), new Q(2n));
+  const input = [
+    y.pow(2).sub(x),
+    y.pow(4).sub(Poly.const(2)),
+    y.sub(Poly.const(1)),
+  ];
+  const fiber = cadLiftAlgebraicFiber(input, base, "x", "y");
+  assert.equal(fiber.roots.length, 3);
+  assert.deepEqual(fiber.cells.map((c) => c.kind),
+    ["sector", "section", "sector", "section", "sector", "section", "sector"]);
+  assert.deepEqual(fiber.cells[1].signs, [0, 0, -1]);
+  assert.deepEqual(fiber.cells[3].signs, [-1, -1, 0]);
+  assert.deepEqual(fiber.cells[5].signs, [0, 0, 1]);
+  assert.equal(kernelCheck({ type: "cad-algebraic-fiber", ...fiber }), true);
+
+  const tampered = {
+    type: "cad-algebraic-fiber",
+    ...fiber,
+    cells: fiber.cells.map((c, i) => i === 3 ? { ...c, signs: [1, -1, 0] } : c),
+  };
+  assert.equal(kernelCheck(tampered), false);
 });
 
 test("대수적 계수체 Q(√2)에서 고차 섬유의 Sturm 근 격리와 커널 검증", () => {
