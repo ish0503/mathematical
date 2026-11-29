@@ -15,7 +15,9 @@ import { isolateAlgebraicFiberRoots } from "../public/engine/algebraic-field.js"
 import { cadLiftAlgebraicFiber } from "../public/engine/cad-algebraic-fiber.js";
 import { cadDecompose2D, cadProve2DNonnegative } from "../public/engine/cad-2d.js";
 import { RF } from "../public/engine/poly.js";
-import { proveNonneg } from "../public/engine/prove.js";
+import { proveNonneg, autoProveIneq } from "../public/engine/prove.js";
+import { parse } from "../public/engine/parser.js";
+import { makeScope } from "../public/engine/algebra.js";
 import { cadLinearGraphArrangement, cadProveLinearNonnegative } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
@@ -390,6 +392,9 @@ test("일반 2변수 CAD가 SOS가 아닌 Motzkin 부등식을 자동 증명하�
   console.log("DIRECT", direct?.proved, direct?.violatingCell, direct?.certificate ? kernelCheck(direct.certificate) : null);
   const viaProof = proveNonneg(new RF(M), false);
   console.log("PROVE", viaProof.ok, viaProof.cert?.type, viaProof.explain);
+  const ast = parse("x^4*y^2 + x^2*y^4 + 1 >= 3*x^2*y^2");
+  const autoDirect = autoProveIneq(ast.left, ast.op, ast.right, makeScope());
+  console.log("ASTOP", ast.op, "AUTODIRECT", autoDirect.ok, autoDirect.steps);
   console.log("AUTO", r.status, r.body);
   assert.equal(r.status, "ok");
   assert.equal(r.trust, "kernel");
