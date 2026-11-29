@@ -8,6 +8,7 @@ import { gramSearch, generateAuxiliaryLemmas } from "../public/engine/prove.js";
 import { kernelCheck } from "../public/engine/kernel.js";
 import { groebner } from "../public/engine/groebner.js";
 import { countRealRoots, univariateSignCells, sturmSequence } from "../public/engine/real.js";
+import { resultantIn, cadProjection } from "../public/engine/cad.js";
 
 const one = (src) => {
   const rs = run(src);
@@ -137,6 +138,22 @@ test("비선형 등식 가정은 Gröbner 아이디얼 증명서로 결합", () 
 
 test("Gröbner 탐색은 사용자 지정 S-쌍 예산을 지킴", () => {
   assert.throws(() => groebner([Poly.var("x"), Poly.var("y")], { maxPairs: 0 }), /복잡/);
+});
+
+test("다변수 CAD projection은 정확한 resultant와 projection tower를 생성", () => {
+  const x = Poly.var("x");
+  const y = Poly.var("y");
+  const f = y.pow(2).sub(x);
+  const g = y.sub(Poly.const(1));
+  assert.equal(resultantIn(f, g, "y").sub(Poly.const(1).sub(x)).isZero(), true);
+
+  const circle = x.pow(2).add(y.pow(2)).sub(Poly.const(1));
+  const diagonal = x.sub(y);
+  const cad = cadProjection([circle, diagonal], ["x", "y"]);
+  assert.equal(cad.levels.length, 2);
+  assert.ok(cad.levels[0].polynomials.some((p) => p.sub(x.pow(2).scale(new Q(2n)).sub(Poly.const(1))).isZero()));
+  assert.ok(cad.base.every((p) => !p.vars(true).has("x") && !p.vars(true).has("y")));
+  assert.throws(() => cadProjection([x.add(y)], ["x"]), /지정된 일반 변수/);
 });
 
 test("Sturm 수열로 실근 개수와 부호 불변 셀을 정확히 분해", () => {
