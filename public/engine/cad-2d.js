@@ -207,13 +207,27 @@ export function cadProve2DNonnegative(target, strict, H, options = {}) {
 export function verifyCad2DNonnegativeCertificate(cert) {
   try {
     if (!cert || cert.type !== "cad-2d-nonnegative" ||
+        !(cert.target instanceof Poly) || typeof cert.strict !== "boolean" ||
+        !Array.isArray(cert.eqs) || !Array.isArray(cert.ineqs) ||
+        cert.ineqs.some((h) => !(h?.poly instanceof Poly) || typeof h.strict !== "boolean"))
+      return false;
+    const input = [...cert.eqs, ...cert.ineqs.map((h) => h.poly), cert.target];
+    if (input.some((p) => !(p instanceof Poly)) ||
+        input.length !== cert.arrangement?.input?.length ||
+        !input.every((p, i) => p.equals(cert.arrangement.input[i])) ||
         !verifyCad2DCertificate(cert.arrangement)) return false;
-    const result = cadProve2DNonnegative(
-      cert.target, cert.strict, { eqs: cert.eqs, ineqs: cert.ineqs },
-      cert.arrangement.options || {},
-    );
-    if (!result?.proved) return false;
-    return result.certificate.arrangement.input.length === cert.arrangement.input.length &&
-      result.certificate.arrangement.input.every((p, i) => p.equals(cert.arrangement.input[i]));
+    // The CAD verifier has independently reconstructed every cell and sign.
+    // Reuse those verified signs here instead of constructing the expensive CAD again.
+    for (const baseCell of cert.arrangement.baseCells) {
+      for (const fiberCell of baseCell.fiber.cells) {
+        const signs = fiberCell.signs;
+        if (signs.slice(0, cert.eqs.length).some((s) => s !== 0)) continue;
+        const assumptionSigns = signs.slice(cert.eqs.length, cert.eqs.length + cert.ineqs.length);
+        if (assumptionSigns.some((s, i) => cert.ineqs[i].strict ? s <= 0 : s < 0)) continue;
+        const targetSign = signs[signs.length - 1];
+        if (cert.strict ? targetSign <= 0 : targetSign < 0) return false;
+      }
+    }
+    return true;
   } catch { return false; }
 }
