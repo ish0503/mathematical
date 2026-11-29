@@ -521,11 +521,11 @@ function psatzSearch(T, H, strict) {
   if (d > 8) return null;
   const half = Math.floor(d / 2);
   const mons = monomialsUpTo(vars, half);
-  // 제곱할 바탕: 단항식 → 목표 구조에 맞춘 후보 → 일반 단항식 쌍.
-  // 목표 구조 후보를 먼저 넣어 열 예산에 걸려도 중요한 SOS 항이 잘리지 않게 합니다.
-  const bases = [];
+  // 목표 다항식에서 직접 유도한 바탕을 먼저 배치합니다.
+  // 열 예산에 닿더라도 핵심 SOS 후보가 일반 단항식 조합에 밀려 잘리지 않습니다.
+  const targeted = targetedSosBases(T, half);
+  const bases = [...targeted];
   for (const a of mons) if (a.deg >= 1) bases.push({ deg: a.deg, poly: a.poly });
-  bases.push(...targetedSosBases(T, half));
   for (let i = 0; i < mons.length; i++)
     for (let j = i + 1; j < mons.length; j++) {
       const dg = Math.max(mons[i].deg, mons[j].deg);
@@ -544,9 +544,17 @@ function psatzSearch(T, H, strict) {
     }
   const cols = [];
   const meta = [];
+  const colKeys = new Set();
+  // 정확한 계수 표준형으로 중복 열을 제거합니다. 중복 열은 Simplex의
+  // 차원을 불필요하게 키우고 퇴화(pivot 반복)를 악화시킵니다.
   const addCol = (poly, m) => {
-    if (poly.isZero() || cols.length > 1500) return;
-    cols.push(colMap(poly));
+    if (poly.isZero() || cols.length >= 1500) return;
+    const cm = colMap(poly);
+    const key = [...cm.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, c]) => `${k}:${c.toString()}`).join("|");
+    if (colKeys.has(key)) return;
+    colKeys.add(key);
+    cols.push(cm);
     meta.push(m);
   };
   for (const h of hp) {
@@ -561,6 +569,17 @@ function psatzSearch(T, H, strict) {
         const q = lin[i].poly.mul(lin[j].poly);
         addCol(q.mul(q), { sq: [lin[i].poly, lin[j].poly], hyps: [] });
       }
+  // 목표식에서 유도한 저차 다항식 바탕끼리의 곱도 제곱 후보로 넣습니다.
+  // 예: (ab-cd)^2, (a²-b²)^2 와 같은 구조를 놓치지 않습니다.
+  if (d >= 4) {
+    const guided = targeted.filter((b) => b.deg > 0 && b.deg <= Math.floor(d / 2)).slice(0, 48);
+    for (let i = 0; i < guided.length; i++)
+      for (let j = i; j < guided.length; j++) {
+        if (guided[i].deg + guided[j].deg > half) continue;
+        const q = guided[i].poly.mul(guided[j].poly);
+        addCol(q.mul(q), { sq: [guided[i].poly, guided[j].poly], hyps: [] });
+      }
+  }
   // 등식 가정 × 단항식 (부호 자유)
   H.eqs.forEach((e, i) => {
     const de = e.totalDegree();
