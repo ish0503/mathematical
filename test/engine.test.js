@@ -151,7 +151,7 @@ test("다변수 CAD projection은 정확한 resultant와 projection tower를 생
   const diagonal = x.sub(y);
   const cad = cadProjection([circle, diagonal], ["x", "y"]);
   assert.equal(cad.levels.length, 2);
-  assert.ok(cad.base.some((p) => p.sub(x.pow(2).scale(new Q(2n)).sub(Poly.const(1))).isZero()));
+  assert.ok(cad.levels[0].polynomials.some((p) => p.sub(x.pow(2).scale(new Q(2n)).sub(Poly.const(1))).isZero()));
   assert.ok(cad.base.every((p) => !p.vars(true).has("x") && !p.vars(true).has("y")));
   assert.throws(() => cadProjection([x.add(y)], ["x"]), /지정된 일반 변수/);
 });
