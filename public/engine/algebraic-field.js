@@ -98,13 +98,17 @@ export class AlgebraicField {
   inverse(a) {
     a = this.element(a);
     if (this.sign(a) === 0) throw new MathError("0인 대수적 계수는 역수가 없어요.");
-    // Remove irrelevant conjugate factors until the modulus is coprime to a.
-    const g = extendedGcd(this.modulus, a).gcd;
-    if (g.length > 1) {
+    // Remove irrelevant conjugate factors, including repeated copies, until
+    // the modulus is coprime to a at the selected real embedding.
+    const maxFactorRemovals = this.modulus.length;
+    for (let i = 0; i < maxFactorRemovals; i++) {
+      const g = extendedGcd(this.modulus, a).gcd;
+      if (g.length <= 1) break;
       const rootOfGcd = this.sign(g);
       if (rootOfGcd === 0) throw new MathError("0인 대수적 계수는 역수가 없어요.");
       const quotient = divRem(this.modulus, g);
-      if (quotient.r.length) throw new MathError("대수적 계수체의 모듈러 축약에 실패했어요.");
+      if (quotient.r.length || quotient.q.length >= this.modulus.length)
+        throw new MathError("대수적 계수체의 모듈러 축약에 실패했어요.");
       this.modulus = quotient.q;
     }
     const eg = extendedGcd(a, this.modulus);
