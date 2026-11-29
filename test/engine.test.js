@@ -379,7 +379,10 @@ test("일반 고차 다항식의 완전 2차원 CAD는 대수적 기저점과 �
 
 
 test("일반 2변수 CAD가 SOS가 아닌 Motzkin 부등식을 자동 증명하고 커널 검증", () => {
-  const r = one("자동증명 x^4*y^2 + x^2*y^4 + 1 >= 3*x^2*y^2");
+  const rs = run("자동증명 x^4*y^2 + x^2*y^4 + 1 >= 3*x^2*y^2", {
+    statementTimeLimitMs: 10000, totalTimeLimitMs: 15000,
+  });
+  const r = rs[rs.length - 1];
   assert.equal(r.status, "ok");
   assert.equal(r.trust, "kernel");
   assert.match(r.body.join(" "), /CAD/);
