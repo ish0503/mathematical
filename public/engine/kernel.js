@@ -4,6 +4,7 @@
 import { Poly } from "./poly.js";
 import { verifySturmCertificate } from "./real.js";
 import { cadProjection } from "./cad.js";
+import { verifyCadRationalFiberCertificate } from "./cad-lift.js";
 import { verifyAlgebraicRoot, signAtAlgebraicRoot, verifyAlgebraicOperation } from "./algebraic.js";
 
 const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
@@ -19,6 +20,8 @@ const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
 export function kernelCheck(cert) {
   try {
     switch (cert.type) {
+      case "cad-rational-fiber":
+        return verifyCadRationalFiberCertificate(cert);
       case "cad-projection": {
         const expected = cadProjection(cert.input, cert.variableOrder, cert.options || {});
         if (!cert.projection || expected.levels.length !== cert.projection.levels?.length) return false;
