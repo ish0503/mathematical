@@ -1,7 +1,7 @@
 // Exact Sturm root isolation over Q(alpha), where alpha is a certified real algebraic root.
 import { Q, MathError } from "./rational.js";
 import { Poly, fromCoeffArray } from "./poly.js";
-import { signAtAlgebraicRoot, verifyAlgebraicRoot, refineAlgebraicRoot } from "./algebraic.js";
+import { signAtAlgebraicRoot, verifyAlgebraicRoot, refineAlgebraicRoot, compareAlgebraicRoots } from "./algebraic.js";
 
 const trim = (a) => {
   while (a.length && a[a.length - 1].isZero()) a.pop();
