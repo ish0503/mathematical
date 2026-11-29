@@ -244,7 +244,7 @@ test("대수적 계수체 Q(√2)에서 고차 섬유의 Sturm 근 격리와 커
   const fiberPolynomial = y.pow(2).sub(x);
   const decomposition = isolateAlgebraicFiberRoots(fiberPolynomial, base, "x", "y");
   assert.equal(decomposition.roots.length, 2);
-  assert.deepEqual(decomposition.cells.map((c) => c.sign), [-1, 1, -1]);
+  assert.deepEqual(decomposition.cells.map((c) => c.sign), [1, -1, 1]);
   assert.equal(kernelCheck({
     type: "algebraic-fiber-sturm",
     poly: fiberPolynomial,
