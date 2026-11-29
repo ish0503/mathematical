@@ -3,7 +3,7 @@
 import { Q, MathError } from "./rational.js";
 import { Poly, RF, isAtom, atoms } from "./poly.js";
 import { toAlg, evalNum } from "./algebra.js";
-import { toHtml, toText, rfHtml, rfToAst, polyToAst, fmtNum } from "./printer.js";
+import { toHtml, toText, rfHtml, rfText, rfToAst, polyToAst, fmtNum } from "./printer.js";
 import { factorPoly, factorAst } from "./solve.js";
 import { BUILTIN_FUNCS } from "./parser.js";
 import { groebner } from "./groebner.js";
@@ -11,6 +11,7 @@ import { kernelCheck } from "./kernel.js";
 import { feasible } from "./lp.js";
 import { cadProveLinearNonnegative } from "./cad-linear.js";
 import { cadProve2DNonnegative } from "./cad-2d.js";
+import { exactIneq } from "./solve-ext.js";
 
 // ---------- 가정 ----------
 /**
@@ -902,7 +903,137 @@ export function autoProveIneq(leftAst, op, rightAst, scope, H = NO_HYPS) {
     steps.push(`따라서 ${toHtml(bigAst)} ${sym} ${toHtml(smallAst)} ∎`);
     return { ok: true, steps, cert: r.cert };
   }
+  // 초월함수의 기본 성질(−1 ≤ sin ≤ 1, eᵘ ≥ 1 + u, √ ≥ 0, ln u ≤ u − 1 …)을 가정으로 더해서 다시
+  const lem = atomLemmas(D);
+  if (lem.length) {
+    let r2 = null;
+    try {
+      const ab = abstractAtoms(D, [...(H.src || []), ...lem.map((l) => l.h)]);
+      r2 = proveNonneg(ab.D, strict, buildHyps(ab.hyps));
+    } catch (e) {
+      if (/오래 걸려서/.test(e.message)) throw e;
+      r2 = null;
+    }
+    if (r2 && r2.ok) {
+      steps.length = Math.max(0, steps.length - r.explain.length);
+      steps.push(`기본 성질 ${lem.map((l) => l.html).join(", ")} 을 써요. (아래 ⟨…⟩ 는 그 식을 한 덩어리의 문자로 본 거예요.)`);
+      steps.push(...r2.explain);
+      steps.push(`따라서 ${toHtml(bigAst)} ${sym} ${toHtml(smallAst)} ∎`);
+      return { ok: true, steps, cert: r2.cert, lemmas: lem.map((l) => l.html) };
+    }
+  }
+  // 문자가 하나뿐이면: 가정을 만족하면서 목표가 거짓인 곳이 있는지 정확한 부호표(Sturm)로 확인
+  if (vars.length === 1) {
+    const v = vars[0];
+    const hypCons = (H.src || []).map((h) => ({ d: h.left.sub(h.right), op: h.op || "=" }));
+    if (hypCons.every((c) => freeVars(c.d).every((w) => w === v))) {
+      let ex = null;
+      try {
+        ex = exactIneq([...hypCons, { d: D, op: strict ? "≤" : "<" }], v);
+      } catch (e) {
+        if (/오래 걸려서/.test(e.message)) throw e;
+        ex = null;
+      }
+      if (ex && ex.cert) {
+        const bad = ex.pieces.find((p) => p.truth);
+        steps.length = Math.max(0, steps.length - r.explain.length);
+        if (!bad) {
+          steps.push(`${toHtml({ type: "var", name: v })} 하나뿐인 식이라 ${rfHtml(D)} 의 부호표를 정확히 만들었어요 (Sturm 수열로 근을 유리수 구간에 가둠, 커널 재검증).`);
+          if (ex.roots.length) steps.push(`부호가 바뀔 수 있는 점: ${ex.roots.map((x) => (x.value ? rfHtml(x.value) : "≈ " + fmtNum(x.approx))).join(", ")}`);
+          steps.push(`${hypCons.length ? "가정을 만족하는 " : "정의되는 "}모든 구간과 점에서 ${rfHtml(D)} ${sym} 0 이에요.`);
+          steps.push(`따라서 ${toHtml(bigAst)} ${sym} ${toHtml(smallAst)} ∎`);
+          return { ok: true, steps, sturm: true };
+        }
+        const xv = bad.kind === "cell" ? bad.sample.toNumber() : bad.root.approx;
+        const ce = { [v]: bad.kind === "cell" ? bad.sample.toNumber() : xv };
+        let cl = NaN;
+        let cr = NaN;
+        try {
+          cl = evalNum(leftAst, scope, ce);
+          cr = evalNum(rightAst, scope, ce);
+        } catch {
+          /* 표시만 */
+        }
+        steps.push(`부호표를 정확히 만들어 보니 ${toHtml({ type: "var", name: v })} = ${bad.kind === "cell" ? bad.sample.toString() : bad.root.value ? rfHtml(bad.root.value) : "≈ " + fmtNum(xv)} 에서 성립하지 않아요.`);
+        return { ok: false, steps, counterexample: ce, ceLeft: cl, ceRight: cr };
+      }
+    }
+  }
   return fail();
+}
+
+/** 원자를 보통 문자로 바꿔서 (증명 탐색이 원자의 제곱·곱도 쓸 수 있게) 원자 사이의 관계식을 등식 가정으로 */
+function abstractAtoms(D, hyps) {
+  const names = new Map();
+  const extra = [];
+  const nameOf = (w) => {
+    if (names.has(w)) return names.get(w);
+    const at = atoms.get(w);
+    const nm = "⟨" + rfText(RF.var(w)) + "⟩";
+    names.set(w, nm);
+    if (at.fn === "sin" || at.fn === "cos") {
+      const p = at.partner;
+      if (p && !names.has(p)) nameOf(p);
+      if (p && at.fn === "sin") extra.push({ s: nm, c: names.get(p) });
+    }
+    return nm;
+  };
+  const conv = (rf) => {
+    let out = rf;
+    for (let k = 0; k < 4; k++) {
+      const ws = [...out.num.vars(true), ...out.den.vars(true)].filter(isAtom);
+      if (!ws.length) break;
+      for (const w of ws) out = out.subst(w, RF.var(nameOf(w)));
+    }
+    return out;
+  };
+  const D2 = conv(D);
+  const hyps2 = hyps.map((h) => ({ ...h, left: conv(h.left), right: conv(h.right) }));
+  for (const [w, nm] of [...names]) {
+    const at = atoms.get(w);
+    if (at.fn === "root") hyps2.push({ left: RF.var(nm).pow(at.n), right: conv(at.arg), op: "=" });
+    if (at.fn === "abs" && at.arg.isPoly()) hyps2.push({ left: RF.var(nm).pow(2), right: conv(at.arg).pow(2), op: "=" });
+  }
+  for (const { s: sn, c } of extra) if (c) hyps2.push({ left: RF.var(sn).pow(2).add(RF.var(c).pow(2)), right: RF.const(1), op: "=" });
+  return { D: D2, hyps: hyps2 };
+}
+
+/** 원자(sin, eˣ, √, |u|, ln)의 기본 부등식 */
+function atomLemmas(D) {
+  const out = [];
+  const seen = new Set();
+  const one = RF.const(1);
+  for (const w of [...D.num.vars(true), ...D.den.vars(true)]) {
+    if (!isAtom(w) || seen.has(w)) continue;
+    seen.add(w);
+    const at = atoms.get(w);
+    const A = RF.var(w);
+    const add = (left, op, right) => out.push({ h: { left, right, op }, html: `${rfHtml(left)} ${op === ">" ? "&gt;" : op} ${rfHtml(right)}` });
+    switch (at.fn) {
+      case "sin":
+      case "cos":
+        add(A, "≤", one);
+        add(A, "≥", one.neg());
+        break;
+      case "exp": {
+        add(A, ">", RF.const(0));
+        if (at.base === "e") add(A, "≥", one.add(at.arg));
+        break;
+      }
+      case "root":
+        if (at.n % 2 === 0) add(A, "≥", RF.const(0));
+        break;
+      case "abs":
+        add(A, "≥", RF.const(0));
+        add(A, "≥", at.arg);
+        add(A, "≥", at.arg.neg());
+        break;
+      case "ln":
+        if (!at.arg.isConst()) add(A, "≤", at.arg.sub(one));
+        break;
+    }
+  }
+  return out.slice(0, 8);
 }
 
 export { rfHtml };

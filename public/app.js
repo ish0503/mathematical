@@ -494,7 +494,11 @@ function renderCard(r, compact = false) {
       )
       .join("")}</ol>`;
   }
-  if (r.body.length) html += `<div class="body">${r.body.map((b) => `<p>${b}</p>`).join("")}</div>`;
+  // '답:' 은 과정을 접어 두어도 보이게
+  const ansIdx = r.body.findIndex((b) => b.startsWith("<b>답:</b>"));
+  if (ansIdx >= 0) html += `<div class="answer">${r.body[ansIdx]}</div>`;
+  const rest = r.body.filter((_, i) => i !== ansIdx);
+  if (rest.length) html += `<div class="body">${rest.map((b) => `<p>${b}</p>`).join("")}</div>`;
   if (r.hint) html += `<div class="hint">💡 ${esc(r.hint)}</div>`;
   if (r.code) html += `<div class="code-box"><pre>${esc(r.code)}</pre><button type="button" class="primary" data-insert>이 증명을 노트에 넣기</button></div>`;
   card.innerHTML = html;

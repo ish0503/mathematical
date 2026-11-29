@@ -639,3 +639,67 @@ test("찾기와 색칠", () => {
   assert.equal(one("색칠 A-B, A-C, A-D, A-E, B-C, B-D, B-E, C-D, C-E, D-E").text, "5");
   assert.equal(one("색칠 A-B, A-C, A-D, B-C, B-D, C-D, 색 3").status, "warn");
 });
+
+test("부등식 풀기 (정확한 부호표)", () => {
+  const ans = (s) => one(s).text;
+  assert.equal(ans("풀기 x^2 - 5x + 6 > 0"), "(−∞, 2) ∪ (3, ∞)");
+  assert.equal(ans("풀기 (x-1)/(x+2) <= 0"), "(-2, 1]");
+  assert.equal(ans("풀기 abs(2x+1) < 5"), "(-3, 2)");
+  assert.equal(ans("풀기 √(x+2) > x"), "[-2, 2)");
+  assert.equal(ans("풀기 abs(x-1) + abs(x+2) >= 5"), "(−∞, -3] ∪ [2, ∞)");
+  assert.equal(ans("풀기 x^2 < 2, x > 0"), "(0, √2)");
+  assert.equal(ans("풀기 1 < 2x + 1 < 7"), "(0, 3)");
+  assert.equal(ans("풀기 (x-1)^2 <= 0"), "{1}");
+  assert.equal(ans("풀기 x^2 + 1 < 0"), "∅");
+  assert.equal(ans("풀기 2^x > 8"), "(3, ∞)");
+  assert.equal(ans("풀기 (1/2)^x >= 4"), "(−∞, -2]");
+  assert.equal(ans("풀기 ln(x) < 1"), "(0, e)");
+  const r = one("풀기 x^3 > x");
+  assert.equal(r.trust, "kernel");
+  assert.equal(r.text, "(-1, 0) ∪ (1, ∞)");
+  const t = one("풀기 sin(x) > 1/2");
+  assert.equal(t.trust, "numeric");
+  assert.equal(t.text, "(π/6, 5π/6)");
+});
+
+test("여러 꼴의 방정식", () => {
+  const sol = (s) => one(s).text;
+  assert.equal(sol("풀기 abs(x-1) = 3"), "x=-2; x=4");
+  assert.equal(sol("풀기 √(x+3) = x - 3"), "x=6");
+  assert.equal(sol("풀기 √x + √(x+5) = 5"), "x=4");
+  assert.equal(sol("풀기 ∛(x+1) = 2"), "x=7");
+  assert.equal(sol("풀기 2^x = 8"), "x=3");
+  assert.equal(sol("풀기 4^x - 3*2^x + 2 = 0"), "x=0; x=1");
+  assert.equal(sol("풀기 ln(x) + ln(x-1) = ln(6)"), "x=3");
+  assert.equal(sol("풀기 log(x) = 2"), "x=100");
+  assert.equal(sol("풀기 x^x = 4"), "x=2");
+  assert.match(sol("풀기 e^x = 5"), /ln\(5\)/);
+  const tr = one("풀기 2sin(x)^2 - sin(x) - 1 = 0");
+  assert.equal(tr.status, "ok");
+  assert.match(tr.body.join(" "), /11<span class="v">π/);
+  assert.match(one("풀기 tan(x) = 1").text, /π\/4/);
+  const w = one("풀기 x - cos(x) = 0");
+  assert.equal(w.trust, "numeric");
+  assert.match(w.text, /0\.739085/);
+  assert.equal(sol("풀기 e^x = -1"), "");
+});
+
+test("연립방정식 확장", () => {
+  const sol = (s) => one(s).text;
+  assert.equal(sol("풀기 x^2 + y^2 = 4, x*y = 1").split(";").length, 4);
+  assert.equal(sol("풀기 x^2+y^2+z^2=3, x+y+z=3, xy+yz+zx=3"), "x=1,y=1,z=1");
+  assert.equal(sol("풀기 x^2 - y = 1, x + y^2 = 3, x - y = 1"), "");
+  assert.equal(sol("풀기 sin(x) + y = 1, y = cos(x)"), "x=0,y=1; x=π/2,y=0");
+  assert.equal(sol("풀기 ln(x) + ln(y) = 2, ln(x) - ln(y) = 0"), "x=e,y=e");
+  assert.equal(sol("풀기 e^x * e^y = e^3, x - y = 1"), "x=2,y=1");
+  assert.match(one("풀기 y = e^x, x + y = 2").text, /x=≈0\.44285/);
+});
+
+test("자동증명 보완: 가정 ⇒, 부호표, 기본 성질", () => {
+  for (const s of ["자동증명 x > 0 ⇒ x + 1/x >= 2", "자동증명 e^x >= 1 + x", "자동증명 sin(x) <= 1", "자동증명 e^x + e^(-x) >= 2", "자동증명 2sin(x)cos(x) <= 1", "자동증명 √(x^2+1) >= x", "자동증명 ln(x) <= x - 1"]) {
+    const r = one(s);
+    assert.equal(r.status, "ok", s);
+    assert.equal(r.trust, "kernel", s);
+  }
+  assert.equal(one("자동증명 x^3 - x >= 0").status, "err");
+});

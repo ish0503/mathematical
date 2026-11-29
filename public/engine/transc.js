@@ -129,6 +129,13 @@ export function expRF(base, x) {
       }
       continue;
     }
+    // e^(c·ln p) = p^c
+    const lnAt = m.length === 1 && m[0][1] === 1 ? atoms.get(m[0][0]) : null;
+    if (base === "e" && lnAt && lnAt.fn === "ln" && lnAt.arg.isConst() && Math.abs(Number(c.n)) <= 200) {
+      const pc = lnAt.arg.constValue().pow(Number(c.n));
+      out = out.mul(c.d === 1n ? RF.const(pc) : rootConst(Number(c.d), pc, (p) => lab(new RF(p))));
+      continue;
+    }
     const mono = Poly.fromTerms([{ m, c: new Q(1n, c.d) }]);
     for (const [p, e] of primes) {
       const at = new RF(Poly.var(expAtom(p, mono)));

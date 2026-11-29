@@ -1,6 +1,6 @@
 // 인수분해와 방정식 풀이 (풀이 과정을 함께 만듭니다).
 import { Q, MathError, divisors, bgcd } from "./rational.js";
-import { Poly, RF, toCoeffArray, fromCoeffArray, trimArr, divArr, sqrtRF, rootRF, isAtom } from "./poly.js";
+import { Poly, RF, toCoeffArray, fromCoeffArray, trimArr, divArr, gcdArr, sqrtRF, rootRF, isAtom, atoms, IMAG } from "./poly.js";
 import { polyToAst, rfHtml, rfText, toHtml, toText, fmtNum } from "./printer.js";
 import { groebner } from "./groebner.js";
 
@@ -331,8 +331,9 @@ function solveHigher(rr, v, steps, res) {
       }
       const r = rootRF(g, r0.value, rootLab);
       steps.push(`${vH(v)}<sup>${g}</sup> = ${H(r0.value)} 에서 ${vH(v)} = ${g % 2 === 0 ? "±" : ""}${H(r)}`);
-      res.roots.push({ value: r, mult: 1 });
-      if (g % 2 === 0 && val !== 0) res.roots.push({ value: r.neg(), mult: 1 });
+      const no = r0.numericOnly ? { numericOnly: true } : {};
+      res.roots.push({ value: r, mult: 1, ...no });
+      if (g % 2 === 0 && val !== 0) res.roots.push({ value: r.neg(), mult: 1, ...no });
     }
     return;
   }
@@ -473,15 +474,78 @@ export function solveEquations(eqs, hintVar) {
     throw new MathError(`${v} 에 대해 ${deg}차이고 다른 문자가 섞여 있어서 아직 풀지 못해요.`);
   }
   // 연립방정식
-  const res = solveSystem(polys, allVars, steps, 0);
+  const ctx = {};
+  const res = solveSystem(polys, allVars, steps, 0, ctx);
   const vars = allVars.sort();
-  return { steps, solutions: res, vars, complex: [], conds };
+  return { steps, solutions: res, vars, complex: [], conds, lostApprox: !!ctx.lostApprox };
 }
 
-function solveSystem(polys, vars, steps, depth) {
+const realVarsOf = (p) => [...p.vars()].filter((w) => w !== "π" && w !== "e" && w !== "ⅈ");
+/** 원자 w 의 인자가 문자 v 에 의존하는가 */
+const atomDep = (P, v) => [...P.vars(true)].some((w) => isAtom(w) && [...atomArgVars(w)].includes(v));
+function atomArgVars(w) {
+  const at = atoms.get(w);
+  const s = at.arg.vars();
+  if (at.expo) for (const u of at.expo.vars()) s.add(u);
+  return s;
+}
+/** 수(π, e, √2 같은 원자 포함)처럼 보이는가 (모르는 문자가 없음) */
+const constLike = (p) => realVarsOf(p).length === 0;
+
+/**
+ * 미지수가 v 하나뿐인 다항식 P = 0 (계수에 π, e, √2, ln2 같은 상수 원자가 있어도 됨)
+ * 반환: solveUni 와 같은 꼴 { roots, complex, identity }
+ */
+export function solvePolyIn(P, v, steps) {
+  if ([...P.vars(true)].every((w) => w === v)) {
+    const r = solveUni(toCoeffArray(P, v), v);
+    steps.push(...r.steps);
+    return r;
+  }
+  const cs = P.coeffsIn(v);
+  if (cs.some((c) => !constLike(c))) throw new MathError(`${v} 말고 다른 문자가 섞여 있어서 풀지 못해요.`);
+  const res = { roots: [], complex: [], identity: false };
+  const deg = cs.length - 1;
+  if (deg <= 0) {
+    if (P.isZero()) res.identity = true;
+    return res;
+  }
+  const C = cs.map((c) => new RF(c));
+  if (deg === 1) {
+    const val = C[0].neg().div(C[1]);
+    steps.push(`${H(C[1])}·${vH(v)} = ${H(C[0].neg())} 에서 ${vH(v)} = ${H(val)}`);
+    res.roots.push({ value: val, mult: 1 });
+    return res;
+  }
+  if (deg === 2) {
+    const [c, b, a] = C;
+    const D = b.mul(b).sub(RF.const(4).mul(a).mul(c));
+    steps.push(`이차방정식: a = ${H(a)}, b = ${H(b)}, c = ${H(c)}, 판별식 D = ${H(D)}`);
+    const dn = D.evalNum({});
+    if (D.isZero()) {
+      res.roots.push({ value: b.neg().div(a.mul(RF.const(2))), mult: 2 });
+      return res;
+    }
+    if (dn < 0) {
+      steps.push("D < 0 이라 실수 해가 없어요.");
+      return res;
+    }
+    const sq = sqrtRF(D, labelOfPoly);
+    const twoA = a.mul(RF.const(2));
+    res.roots.push({ value: b.neg().add(sq).div(twoA), mult: 1 }, { value: b.neg().sub(sq).div(twoA), mult: 1 });
+    return res;
+  }
+  const approx = realRootsApprox(cs.map((c) => c.evalNum({})));
+  const polyH = H(new RF(P));
+  steps.push(`${polyH} = 0 은 ${deg}차라서 근을 근삿값으로 구해요.`);
+  for (const x of approx) res.roots.push({ approx: x, mult: 1, rootOf: polyH });
+  return res;
+}
+
+function solveSystem(polys, vars, steps, depth, ctx = {}) {
   if (depth > 10) throw new MathError("연립방정식이 너무 복잡해요.");
   polys = polys.filter((p) => !p.isZero());
-  if (polys.some((p) => p.isConst())) {
+  if (polys.some((p) => constLike(p) && !p.isZero() && (p.isConst() || Math.abs(p.evalNum({})) > 1e-12))) {
     steps.push("정리하다 보면 0 = (0이 아닌 수) 가 나와요. 해가 없어요.");
     return [];
   }
@@ -490,21 +554,23 @@ function solveSystem(polys, vars, steps, depth) {
   let best = null;
   polys.forEach((p, i) => {
     for (const v of [...p.vars(true)].sort()) {
-      if (isAtom(v)) continue;
+      if (isAtom(v) || v === "π" || v === "e" || v === IMAG) continue;
       const cs = p.coeffsIn(v);
-      if (cs.length === 2 && cs[1].isConst()) {
-        const score = p.terms.size;
-        if (!best || score < best.score) best = { i, v, cs, score };
-      }
+      if (cs.length !== 2 || !constLike(cs[1]) || atomDep(p, v)) continue;
+      if (!cs[1].isConst() && !(Math.abs(cs[1].evalNum({})) > 1e-12)) continue;
+      // 원자 안에 v 가 있는 다른 식에는 다항식처럼 대입할 수 없음
+      if (polys.some((q, j) => j !== i && atomDep(q, v))) continue;
+      const score = p.terms.size + (cs[1].isConst() ? 0 : 0.5);
+      if (!best || score < best.score) best = { i, v, cs, score };
     }
   });
   if (best) {
     const { i, v, cs } = best;
-    const expr = new RF(cs[0].neg().scale(Q.ONE.div(cs[1].constValue())));
+    const expr = cs[1].isConst() ? new RF(cs[0].neg().scale(Q.ONE.div(cs[1].constValue()))) : RF.of(cs[0].neg(), cs[1]);
     steps.push(`${toHtml(polyToAst(polys[i]))} = 0 에서 ${vH(v)} = ${H(expr)}`);
     const others = polys.filter((_, j) => j !== i).map((p) => RF.of(p).subst(v, expr).num);
     if (others.length) steps.push(`이것을 나머지 식에 대입하면: ${others.map((p) => `${H(new RF(p))} = 0`).join(", ")}`);
-    const subs = solveSystem(others, vars, steps, depth + 1);
+    const subs = solveSystem(others, vars, steps, depth + 1, ctx);
     return subs.map((sol) => {
       let val = expr;
       for (const [w, x] of sol) if (x.value) val = val.subst(w, x.value);
@@ -514,18 +580,49 @@ function solveSystem(polys, vars, steps, depth) {
     });
   }
   // 한 문자만 있는 식을 먼저 풉니다
-  const ui = polys.findIndex((p) => p.vars(true).size === 1);
+  const uniOK = (p) => realVarsOf(p).length === 1 && !atomDep(p, realVarsOf(p)[0]) && !polys.some((q) => atomDep(q, realVarsOf(p)[0]));
+  let ui = -1;
+  polys.forEach((p, i) => {
+    if (uniOK(p) && (ui < 0 || p.degreeIn(realVarsOf(p)[0]) < polys[ui].degreeIn(realVarsOf(polys[ui])[0]))) ui = i;
+  });
+  if (ui >= 0) {
+    // 같은 문자 하나뿐인 식이 여럿이면 최대공약수만 풀면 됨
+    const v0 = realVarsOf(polys[ui])[0];
+    const same = polys.map((p, i) => i).filter((i) => uniOK(polys[i]) && realVarsOf(polys[i])[0] === v0 && [...polys[i].vars(true)].every((w) => w === v0));
+    if (same.length > 1 && same.includes(ui)) {
+      let g = toCoeffArray(polys[same[0]], v0);
+      for (const i of same.slice(1)) g = gcdArr(g, toCoeffArray(polys[i], v0));
+      if (trimArr(g).length <= 1) {
+        steps.push(`${same.map((i) => `${toHtml(polyToAst(polys[i]))} = 0`).join(", ")} 을 함께 만족하는 ${vH(v0)} 가 없어요 (공통근이 없음). 해가 없어요.`);
+        return [];
+      }
+      const gp = fromCoeffArray(g, v0);
+      steps.push(`${vH(v0)} 만 있는 식들의 공통인수(최대공약수): ${toHtml(polyToAst(gp))} = 0`);
+      polys = [gp, ...polys.filter((_, i) => !same.includes(i))];
+      ui = 0;
+    }
+  }
   if (ui >= 0) {
     const p = polys[ui];
-    const [v] = p.vars(true);
+    const [v] = realVarsOf(p);
     steps.push(`${toHtml(polyToAst(p))} = 0 을 ${vH(v)} 에 대해 풀어요.`);
-    const r = solveUni(toCoeffArray(p, v), v);
-    steps.push(...r.steps);
+    const r = solvePolyIn(p, v, steps);
     const out = [];
     for (const root of r.roots) {
-      if (!root.value) continue;
+      if (!root.value) {
+        ctx.lostApprox = true;
+        continue;
+      }
       const others = polys.filter((_, j) => j !== ui).map((q) => RF.of(q).subst(v, root.value).num);
-      for (const sol of solveSystem(others, vars, steps, depth + 1)) {
+      let subSols;
+      try {
+        subSols = solveSystem(others, vars, steps, depth + 1, ctx);
+      } catch (e) {
+        if (!(e instanceof MathError)) throw e;
+        ctx.lostApprox = true;
+        continue;
+      }
+      for (const sol of subSols) {
         const m = new Map(sol);
         m.set(v, root);
         out.push(m);
@@ -535,7 +632,7 @@ function solveSystem(polys, vars, steps, depth) {
   }
   // Gröbner 기저(사전식 순서)로 한 문자만 남은 식을 찾습니다
   const vs = [...new Set(polys.flatMap((p) => [...p.vars(true)]))].filter((v) => !isAtom(v)).sort();
-  if (vs.length >= 2 && vs.length <= 3 && !polys.some((p) => [...p.vars(true)].some(isAtom))) {
+  if (vs.length >= 2 && vs.length <= 4 && !polys.some((p) => [...p.vars(true)].some(isAtom))) {
     let gb = null;
     try {
       gb = groebner(polys, { lex: vs });
@@ -545,7 +642,7 @@ function solveSystem(polys, vars, steps, depth) {
     const uni = gb && gb.basis.filter((p) => p.vars(true).size === 1).sort((a, b) => a.terms.size - b.terms.size)[0];
     if (uni) {
       steps.push(`Gröbner 기저(사전식 순서)를 계산하면 ${toHtml(polyToAst(uni))} = 0 이 따라 나와요.`);
-      return solveSystem([uni, ...polys], vars, steps, depth + 1);
+      return solveSystem([uni, ...polys], vars, steps, depth + 1, ctx);
     }
   }
   throw new MathError("이 연립방정식은 아직 풀지 못해요.", "한 식이 어떤 문자에 대해 1차이면 풀 수 있어요.");
@@ -561,4 +658,4 @@ export function rootHtml(x) {
   return `≈ ${fmtNum(x.approx)}`;
 }
 
-export { rfText };
+export { rfText, realRootsApprox, clearDenoms };

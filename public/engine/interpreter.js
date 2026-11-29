@@ -5,7 +5,8 @@ import { toAlg, evalNum, makeScope, derivRF, hasImag } from "./algebra.js";
 import { toHtml, toText, rfHtml, rfText, rfToAst, fmtNum } from "./printer.js";
 import { factorPoly, factorAst, solveEquations, rootHtml, solveUni } from "./solve.js";
 import { toCoeffArray, fromCoeffArray, isAtom, RF, atoms } from "./poly.js";
-import { antiderivative, definite, simpson, limit } from "./integrate.js";
+import { antiderivative, definite, simpson, limit, substRF } from "./integrate.js";
+import { solveAny, solveIneqOneVar, generalHtml, generalText, generalInRange, hasVAtoms } from "./solve-ext.js";
 const atomInfo = (v) => atoms.get(v);
 import {
   checkEqual,
@@ -159,7 +160,21 @@ export function run(source, options = {}) {
           out.push(doCheck(lineNo, rest, scope, P));
           break;
         case "autoprove": {
-          const r = doAutoProve(lineNo, parseStatement(rest, P), scope, P, [], null, theorems);
+          // 자동증명 x > 0 ⇒ x + 1/x ≥ 2 (또는 '이면')
+          let goalSrc = rest;
+          let inlineHyps = [];
+          const im = /^(.+?)\s*(?:⇒|=>|⟹|→\s*증명|이면)\s*(.+)$/s.exec(rest);
+          if (im && !EXISTS_RE.test(rest.trim())) {
+            goalSrc = im[2];
+            for (const hs of splitTopLevel(im[1])) {
+              const h = P(hs);
+              for (const x of h.type === "and" ? h.parts : [h]) {
+                if (x.type !== "rel") throw new MathError("⇒ 앞에는 가정(등식이나 부등식)을 써 주세요.", "예: 자동증명 x > 0 ⇒ x + 1/x ≥ 2");
+                inlineHyps.push(x);
+              }
+            }
+          }
+          const r = doAutoProve(lineNo, parseStatement(goalSrc, P), scope, P, inlineHyps, null, theorems);
           r.autoCmd = rest;
           out.push(r);
           break;
@@ -393,6 +408,8 @@ function doPrimeFactor(line, rest, scope, P) {
 }
 
 // ---------- 풀기 ----------
+const stripTags = (h) => String(h).replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
 function doSolve(line, rest, scope, P) {
   let hint = null;
   const hm = /^([A-Za-zͰ-Ͽ])\s*(?:에\s*대해|:)\s*(.+)$/s.exec(rest);
@@ -400,59 +417,120 @@ function doSolve(line, rest, scope, P) {
     hint = hm[1];
     rest = hm[2];
   }
-  const parts = splitTopLevel(rest);
+  let parts = splitTopLevel(rest);
   if (!parts.length) throw new MathError("풀 방정식을 써 주세요.", "예: 풀기 x^2 - 5x + 6 = 0");
-  const eqs = parts.map((s) => {
-    const ast = P(s);
-    if (ast.type !== "rel") return { ast: { type: "rel", op: "=", left: ast, right: { type: "num", value: Q.ZERO } } };
-    if (ast.op !== "=") throw new MathError("부등식 풀기는 아직 지원하지 않아요. '확인' 이나 '자동증명' 을 써 보세요.");
-    return { ast };
-  });
-  for (const e of eqs) {
-    e.left = toAlg(e.ast.left, scope);
-    e.right = toAlg(e.ast.right, scope);
+  // 끝에 범위: , x = 0..10
+  let range = null;
+  const rm = /^\s*([A-Za-zͰ-Ͽ])\s*=\s*(.+?)\s*\.\.\s*(.+?)\s*$/.exec(parts[parts.length - 1]);
+  if (rm && parts.length > 1) {
+    const loRF = toAlg(P(rm[2]), scope);
+    const hiRF = toAlg(P(rm[3]), scope);
+    const lo = loRF.evalNum({});
+    const hi = hiRF.evalNum({});
+    if (!(lo < hi)) throw new MathError("범위는 작은 수..큰 수 로 써 주세요.", "예: 풀기 x - cos(x) = 0, x = 0..5");
+    range = { v: rm[1], lo, hi, loRF, hiRF };
+    if (!hint) hint = rm[1];
+    parts = parts.slice(0, -1);
   }
-  const sol = solveEquations(eqs, hint);
-  const r = result(line, "solve", "ok", eqs.map((e) => toHtml(e.ast)).join(", "));
+  const sc = { ...scope, conds: new Map() };
+  const items = [];
+  for (const s of parts) {
+    const ast = P(s);
+    const rels = ast.type === "and" ? ast.parts : [ast];
+    for (const a of rels) {
+      if (a.type !== "rel") items.push({ ast: { type: "rel", op: "=", left: a, right: { type: "num", value: Q.ZERO } } });
+      else items.push({ ast: a });
+    }
+  }
+  for (const e of items) {
+    e.left = toAlg(e.ast.left, sc);
+    e.right = toAlg(e.ast.right, sc);
+    if (hasImag(e.left.sub(e.right)) && e.ast.op !== "=") throw new MathError("허수 i 가 남아 있는 식은 크기를 비교할 수 없어요.");
+  }
+  const conds = [...sc.conds.values()];
+  const title = parts.map((s) => toHtml(P(s))).join(", ");
+  const varsOf = (rf) => [...rf.vars()].filter((w) => w !== "π" && w !== "e" && w !== "ⅈ");
+  // ----- 부등식 -----
+  if (items.some((e) => e.ast.op !== "=")) {
+    const vs = [...new Set(items.flatMap((e) => varsOf(e.left.sub(e.right))))];
+    if (vs.length > 1 && !hint) throw new MathError("부등식은 한 문자에 대해서만 풀 수 있어요.", "여러 문자의 부등식이 항상 성립하는지는 '자동증명' 으로 확인해 보세요.");
+    const v = hint || vs[0];
+    if (!v) throw new MathError("변수가 없는 부등식이에요. '확인' 을 써 보세요.");
+    if (vs.some((w) => w !== v)) throw new MathError(`${v} 말고 다른 문자가 섞여 있어서 풀지 못해요.`);
+    const cons = items.map((e) => ({ d: e.left.sub(e.right), op: e.ast.op }));
+    const condCons = conds.filter((c) => c.op !== "≠" || true).map((c) => ({ d: c.rf, op: c.op }));
+    let res = solveIneqOneVar([...cons, ...condCons], v, conds, range);
+    const r = result(line, "solve", "ok", title);
+    r.steps = res.steps.map((h) => ({ html: h, status: "info" }));
+    r.body.push("<b>답:</b> " + res.html);
+    if (res.runs.length && !(res.runs.length === 1 && !res.runs[0].lo && !res.runs[0].hi)) r.body.push("구간으로 쓰면: " + res.interval);
+    if (conds.length) r.body.push(`(정의역: ${conds.map((c) => `${rfHtml(c.rf)} ${c.op === ">" ? "&gt;" : c.op} 0`).join(", ")} 을 함께 따졌어요.)`);
+    r.trust = res.exact ? "kernel" : "numeric";
+    r.text = res.text;
+    return r;
+  }
+  // ----- 방정식 -----
+  const sol = solveAny(items, hint, conds, range);
+  const r = result(line, "solve", "ok", title);
   r.steps = sol.steps.map((s) => ({ html: s, status: "info" }));
   const answers = [];
-  if (sol.identity) answers.push("모든 수");
+  if (sol.identity) answers.push("모든 수 (항등식)");
+  if (sol.rangeIdentity) answers.push("경우의 조건을 만족하는 구간 전체 (위 풀이 참고)");
+  const mark = (kind) =>
+    kind === "exact" ? ' <span class="okmark">✓ 검산(커널)</span>' : kind === "numeric" ? ' <span class="okmark">✓ 수치 검산</span>' : ' <span class="warnmark">검산 실패</span>';
+  let anyNumeric = !!sol.numeric;
   for (const s of sol.solutions) {
     const vs = [...s.keys()].sort();
-    const txt = vs.map((v) => `${Vh(v)}${s.get(v).value ? " = " : " "}${rootHtml(s.get(v))}${s.get(v).mult > 1 ? " (중근)" : ""}`).join(", ");
-    // 검산
-    let verified = true;
-    let exact = true;
-    let numericOk = true;
-    for (const e of eqs) {
-      let d = e.left.sub(e.right);
-      const vals = {};
-      for (const v of vs) {
-        const x = s.get(v);
-        vals[v] = x.value ? x.value.evalNum({}) : x.approx;
-        if (!x.value || x.numericOnly) exact = false;
-        else d = d.subst(v, x.value);
+    const txt = vs.map((v) => `${Vh(v)}${s.get(v).value && !s.get(v).numericOnly ? " = " : " "}${rootHtml(s.get(v))}${s.get(v).mult > 1 ? " (중근)" : ""}`).join(", ");
+    let kind;
+    if (vs.length === 1 && s.get(vs[0]).check) kind = s.get(vs[0]).check;
+    else {
+      let exact = true;
+      let verified = true;
+      let numericOk = true;
+      for (const e of items) {
+        let d = e.left.sub(e.right);
+        const vals = {};
+        for (const v of vs) {
+          const x = s.get(v);
+          vals[v] = x.value ? x.value.evalNum({}) : x.approx;
+          if (!x.value || x.numericOnly) exact = false;
+        }
+        if (exact) {
+          try {
+            for (const v of vs) d = substRF(d, v, s.get(v).value);
+            if (!d.isZero()) verified = false;
+          } catch {
+            verified = false;
+          }
+        }
+        let num;
+        try {
+          num = e.left.sub(e.right).evalNum(vals);
+        } catch {
+          num = NaN;
+        }
+        if (!(Math.abs(num) < 1e-7)) numericOk = false;
       }
-      if (exact && !d.isZero()) verified = false;
-      const num = e.left.sub(e.right).evalNum(vals);
-      if (!(Math.abs(num) < 1e-7)) numericOk = false;
+      kind = exact && verified ? "exact" : numericOk ? "numeric" : "fail";
     }
-    answers.push(
-      txt +
-        (exact
-          ? verified
-            ? ' <span class="okmark">✓ 검산(커널)</span>'
-            : ' <span class="warnmark">검산 실패</span>'
-          : numericOk
-            ? ' <span class="okmark">✓ 수치 검산</span>'
-            : ' <span class="warnmark">검산 실패</span>'),
-    );
+    if (kind !== "exact") anyNumeric = true;
+    answers.push(txt + mark(kind));
   }
-  if (answers.length) r.body.push("<b>답:</b> " + answers.join("<br>"));
-  else if (!sol.complex.length) r.body.push("<b>답:</b> 해가 없어요.");
+  for (const g of sol.general || []) answers.push(generalHtml(g) + mark(g.check));
+  if (answers.length) r.body.push("<b>답:</b> " + answers.join("<br>") + (sol.general && sol.general.length ? " (n 은 정수)" : ""));
+  else if (!sol.complex.length) r.body.push("<b>답:</b> 해가 없어요." + (sol.numeric ? " (수치로 찾은 범위 안에서)" : ""));
+  if (sol.general && sol.general.length) {
+    const inR = generalInRange(sol.general);
+    if (inR.length && inR.length <= 24) r.body.push(`0 ≤ ${Vh(sol.vars[0])} &lt; 2π 에서는: ${inR.map((x) => (x.value ? rfHtml(x.value) : "≈ " + fmtNum(x.num))).join(", ")}`);
+  }
   if (sol.complex.length) r.body.push("<b>복소수 해:</b> " + sol.complex.join(", "));
-  r.lean = { solve: { eqs: eqs.map((e) => e.ast), solutions: sol.solutions.filter((m) => [...m.values()].every((x) => x.value && !x.numericOnly)) } };
-  r.text = sol.solutions.map((s) => [...s.keys()].sort().map((v) => `${v}=${s.get(v).value ? rfText(s.get(v).value) : "≈" + fmtNum(s.get(v).approx)}`).join(",")).join("; ");
+  if (anyNumeric) r.trust = "numeric";
+  const atomic = items.some((e) => sol.vars.some((v) => hasVAtoms(e.left.sub(e.right), v)));
+  if (!atomic && !sol.general?.length) r.lean = { solve: { eqs: items.map((e) => e.ast), solutions: sol.solutions.filter((m) => [...m.values()].every((x) => x.value && !x.numericOnly)) } };
+  r.text =
+    sol.solutions.map((s) => [...s.keys()].sort().map((v) => `${v}=${s.get(v).value && !s.get(v).numericOnly ? rfText(s.get(v).value) : "≈" + fmtNum(s.get(v).approx ?? s.get(v).value.evalNum({}))}`).join(",")).join("; ") +
+    (sol.general || []).map((g) => generalText(g)).join("; ");
   return r;
 }
 

@@ -259,6 +259,7 @@ sup { font-size: 0.7em; }
 .card.compact { padding: 6px 10px 8px; cursor: default; }
 .card.compact .title { font-size: 15.5px; }
 .card.folded .steps, .card.folded .body { display: none; }
+.card .answer { margin: 4px 0 2px; line-height: 1.7; }
 .card.folded::after { content: "과정 보기 ▾"; font-size: 12px; color: var(--accent); cursor: pointer; }
 .badge.trust.kernel { background: var(--ok-soft); color: var(--ok); }
 .badge.trust.numeric { background: var(--warn-soft); color: var(--warn); }
