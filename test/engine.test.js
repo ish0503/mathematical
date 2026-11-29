@@ -385,7 +385,7 @@ test("일반 2변수 CAD가 SOS가 아닌 Motzkin 부등식을 자동 증명하�
   const r = rs[rs.length - 1];
   assert.equal(r.status, "ok");
   assert.equal(r.trust, "kernel");
-  assert.match(r.body.join(" "), /CAD/);
+  assert.ok(r.steps.some((step) => step.html.includes("CAD")));
 });
 
 test("Sturm 수열로 실근 개수와 부호 불변 셀을 정확히 분해", () => {
