@@ -3,6 +3,7 @@
 // 믿어야 하는 것은 이 파일과 유리수·다항식 산술(rational.js, poly.js)뿐이에요.
 import { Poly } from "./poly.js";
 import { verifySturmCertificate } from "./real.js";
+import { cadProjection } from "./cad.js";
 
 const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
 
@@ -17,6 +18,16 @@ const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
 export function kernelCheck(cert) {
   try {
     switch (cert.type) {
+      case "cad-projection": {
+        const expected = cadProjection(cert.input, cert.variableOrder, cert.options || {});
+        if (!cert.projection || expected.levels.length !== cert.projection.levels?.length) return false;
+        const sameSet = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+          a.every((p) => p instanceof Poly && b.some((q) => q instanceof Poly && p.equals(q)));
+        return expected.levels.every((level, i) =>
+          level.eliminated === cert.projection.levels[i].eliminated &&
+          sameSet(level.polynomials, cert.projection.levels[i].polynomials)) &&
+          sameSet(expected.base, cert.projection.base);
+      }
       case "sturm":
         return verifySturmCertificate(cert.poly, cert.variable, cert.decomposition);
       case "zero":

@@ -140,6 +140,23 @@ test("Gröbner 탐색은 사용자 지정 S-쌍 예산을 지킴", () => {
   assert.throws(() => groebner([Poly.var("x"), Poly.var("y")], { maxPairs: 0 }), /복잡/);
 });
 
+test("CAD projection 증명서는 커널이 projection tower를 재계산하고 변조를 거부", () => {
+  const x = Poly.var("x"), y = Poly.var("y");
+  const input = [x.pow(2).add(y.pow(2)).sub(Poly.const(1)), x.sub(y)];
+  const projection = cadProjection(input, ["x", "y"]);
+  const cert = { type: "cad-projection", input, variableOrder: ["x", "y"], projection };
+  assert.equal(kernelCheck(cert), true);
+  const changed = {
+    ...cert,
+    projection: {
+      ...projection,
+      levels: projection.levels.map((level, i) => i === 0
+        ? { ...level, polynomials: [] } : level),
+    },
+  };
+  assert.equal(kernelCheck(changed), false);
+});
+
 test("다변수 CAD projection은 정확한 resultant와 projection tower를 생성", () => {
   const x = Poly.var("x");
   const y = Poly.var("y");
