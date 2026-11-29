@@ -302,3 +302,10 @@ export function orderAlgebraicRoots(roots, maxRefinements = 256) {
   }
   return sorted;
 }
+
+
+/** One exact Sturm-guided refinement step, exported for certified CAD lifting. */
+export function refineAlgebraicRoot(root) {
+  if (!validateRoot(root)) throw new MathError("올바른 대수적 근이 필요해요.");
+  return refineRoot(root);
+}

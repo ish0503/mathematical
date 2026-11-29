@@ -10,6 +10,7 @@ import { groebner } from "../public/engine/groebner.js";
 import { countRealRoots, univariateSignCells, sturmSequence } from "../public/engine/real.js";
 import { resultantIn, cadProjection } from "../public/engine/cad.js";
 import { cadLiftRationalFiber } from "../public/engine/cad-lift.js";
+import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
 const one = (src) => {
@@ -173,6 +174,29 @@ test("다변수 CAD projection은 정확한 resultant와 projection tower를 생
   assert.ok(cad.levels[0].polynomials.some((p) => p.sub(x.pow(2).scale(new Q(2n)).sub(Poly.const(1))).isZero()));
   assert.ok(cad.base.every((p) => !p.vars(true).has("x") && !p.vars(true).has("y")));
   assert.throws(() => cadProjection([x.add(y)], ["x"]), /지정된 일반 변수/);
+});
+
+test("CAD algebraic-base linear fiber는 resultant로 정확한 단면과 부호를 구성", () => {
+  const x = Poly.var("x"), y = Poly.var("y");
+  const base = algebraicRoot(x.pow(2).sub(Poly.const(2)), "x", new Q(1n), new Q(2n));
+  const input = [y.sub(x), y.sub(Poly.const(1))];
+  const fiber = cadLiftAlgebraicLinearFiber(input, base, "x", "y");
+  assert.equal(fiber.roots.length, 2);
+  assert.deepEqual(fiber.cells.map((c) => c.kind), ["sector", "section", "sector", "section", "sector"]);
+  assert.deepEqual(fiber.cells[1].signs, [-1, 0]);
+  assert.deepEqual(fiber.cells[3].signs, [0, 1]);
+  assert.equal(kernelCheck({ type: "cad-algebraic-linear-fiber", ...fiber }), true);
+
+  const changed = {
+    type: "cad-algebraic-linear-fiber",
+    ...fiber,
+    cells: fiber.cells.map((cell, i) => i === 1
+      ? { ...cell, signs: [1, 0] } : cell),
+  };
+  assert.equal(kernelCheck(changed), false);
+  assert.throws(() => cadLiftAlgebraicLinearFiber(
+    [y.pow(2).sub(x)], base, "x", "y",
+  ), /monic-linear|꼴/);
 });
 
 test("CAD rational fiber는 대수적 단면과 부호 셀을 만들고 커널이 재검증", () => {
