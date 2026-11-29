@@ -13,7 +13,7 @@ import { cadLiftRationalFiber } from "../public/engine/cad-lift.js";
 import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
 import { isolateAlgebraicFiberRoots } from "../public/engine/algebraic-field.js";
 import { cadLiftAlgebraicFiber } from "../public/engine/cad-algebraic-fiber.js";
-import { cadDecompose2D, cadProve2DNonnegative } from "../public/engine/cad-2d.js";
+import { cadDecompose2D } from "../public/engine/cad-2d.js";
 import { cadLinearGraphArrangement, cadProveLinearNonnegative } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
@@ -379,13 +379,7 @@ test("일반 고차 다항식의 완전 2차원 CAD는 대수적 기저점과 �
 
 test("일반 2변수 CAD가 SOS가 아닌 Motzkin 부등식을 자동 증명하고 커널 검증", () => {
   const r = one("자동증명 x^4*y^2 + x^2*y^4 + 1 >= 3*x^2*y^2");
-  console.log("MOTZKIN_RESULT", r.status, r.body);
-  const x = Poly.var("x"), y = Poly.var("y");
-  const M = x.pow(4).mul(y.pow(2)).add(x.pow(2).mul(y.pow(4))).add(Poly.const(1)).sub(x.pow(2).mul(y.pow(2)).scale(new Q(3n)));
-  try { const raw = cadDecompose2D([M], "x", "y"); console.log("MOTZKIN_RAW", raw.baseRoots.length, raw.baseCells.length); }
-  catch (e) { console.log("MOTZKIN_ERROR", e?.message, e?.stack); }
-  const direct = cadProve2DNonnegative(M, false, { eqs: [], ineqs: [] });
-  console.log("MOTZKIN_CAD", direct?.proved, direct?.violatingCell, direct?.certificate?.arrangement?.baseRoots?.length);
+
   assert.equal(r.status, "ok");
   assert.equal(r.trust, "kernel");
   assert.match(r.body.join(" "), /CAD/);
