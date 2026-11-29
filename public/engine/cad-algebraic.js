@@ -105,7 +105,7 @@ export function cadLiftAlgebraicLinearFiber(polynomials, baseRoot, baseVariable,
     else if (i === 0) sample = roots[0].lo.sub(Q.ONE);
     else if (i === roots.length) sample = roots[i - 1].hi.add(Q.ONE);
     else sample = roots[i - 1].hi.add(roots[i].lo).div(new Q(2n));
-    const sectorSigns = roots.map((root) => {
+    const sectorSigns = resultRoots.map((root) => {
       const cmp = compareRationalToRoot(sample, root, maxRefinements);
       return cmp === null ? null : cmp;
     });
@@ -116,7 +116,7 @@ export function cadLiftAlgebraicLinearFiber(polynomials, baseRoot, baseVariable,
       signs: sectorSigns,
     });
     if (i < roots.length) {
-      const signs = roots.map((root) => signAtSection(roots[i], root));
+      const signs = resultRoots.map((root) => signAtSection(roots[i], root));
       if (signs.some((s) => s === null)) throw new MathError("대수적 단면의 부호를 판정하지 못했어요.");
       cells.push({ kind: "section", rootIndex: i, signs });
     }
