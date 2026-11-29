@@ -640,8 +640,23 @@ function proveExists(line, ast, scope, P, hypAsts, name, witnessMap) {
 }
 
 // ---------- 귀납법 ----------
+function foldConsts(x) {
+  if (!x || typeof x !== "object") return x;
+  if (x.type === "bin") {
+    const l = foldConsts(x.left);
+    const r = foldConsts(x.right);
+    if (x.op === "+" && r.type === "num" && l.type === "bin" && l.op === "+" && l.right.type === "num")
+      return { ...l, right: { type: "num", value: l.right.value.add(r.value) } };
+    return { ...x, left: l, right: r };
+  }
+  if (x.type === "neg" || x.type === "paren") return { ...x, arg: foldConsts(x.arg) };
+  if (x.type === "call") return { ...x, args: x.args.map(foldConsts) };
+  if (x.type === "rel") return { ...x, left: foldConsts(x.left), right: foldConsts(x.right) };
+  return x;
+}
+
 function shiftAst(ast, n, by) {
-  return substAst(ast, new Map([[n, by === 0 ? { type: "var", name: n } : { type: "bin", op: "+", left: { type: "var", name: n }, right: { type: "num", value: new Q(BigInt(by)) } }]])));
+  return foldConsts(substAst(ast, new Map([[n, by === 0 ? { type: "var", name: n } : { type: "bin", op: "+", left: { type: "var", name: n }, right: { type: "num", value: new Q(BigInt(by)) } }]])));
 }
 
 function proveInduction(line, goal, scope, P, hypAsts, name, n, start, title0) {
