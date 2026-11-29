@@ -5,6 +5,7 @@ import { cadProjection } from "./cad.js";
 import { univariateSignCells } from "./real.js";
 import { algebraicRoots, orderAlgebraicRoots, compareAlgebraicRoots, signAtAlgebraicRoot } from "./algebraic.js";
 import { cadLiftAlgebraicFiber } from "./cad-algebraic-fiber.js";
+import { compareAlgebraicFiberRoots } from "./algebraic-field.js";
 
 function sameQ(a, b) {
   return a instanceof Q && b instanceof Q && a.cmp(b) === 0;
@@ -60,8 +61,11 @@ function sameFiber(a, b) {
   if (!b || a.roots.length !== b.roots?.length || a.cells.length !== b.cells?.length ||
       a.decompositions.length !== b.decompositions?.length) return false;
   for (let i = 0; i < a.roots.length; i++) {
-    if (compareAlgebraicRoots(a.roots[i], b.roots[i]) !== 0 ||
-        !sameQ(a.roots[i].lo, b.roots[i].lo) || !sameQ(a.roots[i].hi, b.roots[i].hi)) return false;
+    const cmp = a.baseRoot
+      ? compareAlgebraicFiberRoots(a.roots[i], b.roots[i])
+      : compareAlgebraicRoots(a.roots[i], b.roots[i]);
+    if (cmp !== 0 || !sameQ(a.roots[i].lo, b.roots[i].lo) ||
+        !sameQ(a.roots[i].hi, b.roots[i].hi)) return false;
   }
   for (let i = 0; i < a.decompositions.length; i++) {
     const x = a.decompositions[i], y = b.decompositions[i];
