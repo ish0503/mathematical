@@ -11,7 +11,7 @@ import { countRealRoots, univariateSignCells, sturmSequence } from "../public/en
 import { resultantIn, cadProjection } from "../public/engine/cad.js";
 import { cadLiftRationalFiber } from "../public/engine/cad-lift.js";
 import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
-import { cadLinearGraphArrangement } from "../public/engine/cad-linear.js";
+import { cadLinearGraphArrangement, cadProveLinearNonnegative } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
 const one = (src) => {
@@ -175,6 +175,44 @@ test("다변수 CAD projection은 정확한 resultant와 projection tower를 생
   assert.ok(cad.levels[0].polynomials.some((p) => p.sub(x.pow(2).scale(new Q(2n)).sub(Poly.const(1))).isZero()));
   assert.ok(cad.base.every((p) => !p.vars(true).has("x") && !p.vars(true).has("y")));
   assert.throws(() => cadProjection([x.add(y)], ["x"]), /지정된 일반 변수/);
+});
+
+test("CAD가 2변수 선형 그래프 가정에서 부등식을 증명하고 커널이 재검증", () => {
+  const x = Poly.var("x"), y = Poly.var("y");
+  const H = {
+    eqs: [],
+    ineqs: [
+      { poly: y.sub(x), strict: false },
+      { poly: y.add(x), strict: false },
+    ],
+  };
+  const proof = cadProveLinearNonnegative(y, false, H);
+  assert.equal(proof.proved, true);
+  assert.equal(kernelCheck(proof.certificate), true);
+
+  const strictProof = cadProveLinearNonnegative(y, true, {
+    eqs: [],
+    ineqs: [
+      { poly: y.sub(x), strict: true },
+      { poly: y.add(x), strict: true },
+    ],
+  });
+  assert.equal(strictProof.proved, true);
+  assert.equal(kernelCheck(strictProof.certificate), true);
+
+  const invalid = cadProveLinearNonnegative(y, false, {
+    eqs: [], ineqs: [{ poly: y.sub(x), strict: false }],
+  });
+  assert.equal(invalid.proved, false);
+});
+
+test("자동증명은 적격한 2변수 선형 그래프 부등식에 CAD를 사용", () => {
+  const r = one(`정리 cad: y >= 0
+가정 y - x >= 0
+가정 y + x >= 0
+증명 자동`);
+  assert.equal(r.status, "ok");
+  assert.equal(r.trust, "kernel");
 });
 
 test("2변수 선형 그래프 CAD는 교차점 전체를 분해하고 모든 셀 부호를 검증", () => {

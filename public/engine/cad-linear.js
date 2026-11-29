@@ -153,3 +153,86 @@ export function verifyCadLinearGraphArrangement(cert) {
     return true;
   } catch { return false; }
 }
+
+
+function normalizeMonicGraph(polynomial, liftVariable, baseVariable) {
+  if (!(polynomial instanceof Poly) || polynomial.degreeIn(liftVariable) !== 1 ||
+      [...polynomial.vars(true)].some((v) => v !== liftVariable && v !== baseVariable))
+    return null;
+  const cs = polynomial.coeffsIn(liftVariable);
+  if (!cs[1]?.isConst() || cs[1].constValue().isZero() ||
+      !isUnivariateRational(cs[0], baseVariable)) return null;
+  const leading = cs[1].constValue();
+  return { graph: polynomial.scale(Q.ONE.div(leading)), orientation: leading.sign() };
+}
+function collectArrangementCells(arrangement) {
+  const out = [];
+  arrangement.baseCells.forEach((baseCell, baseIndex) => {
+    baseCell.fiber.cells.forEach((fiberCell, fiberIndex) => {
+      out.push({ signs: fiberCell.signs, baseIndex, fiberIndex });
+    });
+  });
+  return out;
+}
+function checkImplicationSigns(arrangement, orientations, eqCount, ineqs, strictTarget) {
+  const cells = collectArrangementCells(arrangement);
+  for (const cell of cells) {
+    const original = cell.signs.map((s, i) => s * orientations[i]);
+    if (original.slice(0, eqCount).some((s) => s !== 0)) continue;
+    const ineqSigns = original.slice(eqCount, eqCount + ineqs.length);
+    if (ineqSigns.some((s, i) => ineqs[i].strict ? s <= 0 : s < 0)) continue;
+    const targetSign = original[original.length - 1];
+    if (strictTarget ? targetSign <= 0 : targetSign < 0)
+      return { proved: false, violatingCell: { baseIndex: cell.baseIndex, fiberIndex: cell.fiberIndex, signs: original } };
+  }
+  return { proved: true };
+}
+
+/**
+ * Prove a nonnegative polynomial under equality/inequality assumptions using
+ * the exact 2D linear-graph CAD fragment. Unsupported inputs return null.
+ */
+export function cadProveLinearNonnegative(target, strict, H) {
+  try {
+    const eqs = H?.eqs || [];
+    const ineqs = H?.ineqs || [];
+    const all = [...eqs, ...ineqs.map((h) => h.poly), target];
+    const vars = [...new Set(all.flatMap((p) => [...p.vars(true)]))].filter((v) => !isAtom(v)).sort();
+    if (vars.length !== 2 || all.some((p) => [...p.vars(true)].some(isAtom))) return null;
+    for (const liftVariable of vars) {
+      const baseVariable = vars.find((v) => v !== liftVariable);
+      const normalized = all.map((p) => normalizeMonicGraph(p, liftVariable, baseVariable));
+      if (normalized.some((x) => !x)) continue;
+      const graphs = normalized.map((x) => x.graph);
+      const orientations = normalized.map((x) => x.orientation);
+      const arrangement = cadLinearGraphArrangement(graphs, baseVariable, liftVariable);
+      const result = checkImplicationSigns(arrangement, orientations, eqs.length, ineqs, strict);
+      const certificate = {
+        type: "cad-linear-nonnegative",
+        target, strict, eqs: eqs.slice(),
+        ineqs: ineqs.map((h) => ({ poly: h.poly, strict: !!h.strict })),
+        arrangement,
+      };
+      return result.proved ? { proved: true, certificate } : { proved: false, ...result };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Verify the CAD-based implication without trusting claimed cell signs. */
+export function verifyCadLinearNonnegativeCertificate(cert) {
+  try {
+    if (!cert || cert.type !== "cad-linear-nonnegative" ||
+        !verifyCadLinearGraphArrangement(cert.arrangement)) return false;
+    const H = { eqs: cert.eqs, ineqs: cert.ineqs };
+    const expected = cadProveLinearNonnegative(cert.target, cert.strict, H);
+    if (!expected?.proved) return false;
+    const a = expected.certificate.arrangement;
+    const b = cert.arrangement;
+    return a.baseVariable === b.baseVariable && a.liftVariable === b.liftVariable &&
+      a.input.length === b.input.length &&
+      a.input.every((p, i) => p.equals(b.input[i]));
+  } catch { return false; }
+}
