@@ -119,7 +119,20 @@ export function groebner(gens, opts = {}) {
   while (pairs.length) {
     checkTime();
     if (++steps > maxPairs || basis.length > maxBasis) throw new MathError("가정이 너무 복잡해서 계산을 멈췄어요.");
-    const [i, j] = pairs.shift();
+    // 낮은 LCM 차수의 S-쌍부터 처리해 중간 다항식의 폭발을 줄입니다.
+    // 선택 순서만 바꾸므로 Buchberger 완전성과 생성되는 아이디얼은 변하지 않습니다.
+    let selected = 0;
+    let selectedDegree = Infinity;
+    for (let k = 0; k < pairs.length; k++) {
+      const [pi, pj] = pairs[k];
+      const lcm = lcmMono(basis[pi].lt.mm, basis[pj].lt.mm);
+      const degree = deg(lcm);
+      if (degree < selectedDegree) {
+        selected = k;
+        selectedDegree = degree;
+      }
+    }
+    const [i, j] = pairs.splice(selected, 1)[0];
     const a = basis[i];
     const b = basis[j];
     const L = lcmMono(a.lt.mm, b.lt.mm);
