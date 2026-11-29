@@ -1,6 +1,6 @@
 // Gröbner 기저 (Buchberger 알고리즘). 가정들로부터 등식이 따라 나오는지 판정하고,
 // "결론 = Σ cᵢ · 가정ᵢ" 의 계수 cᵢ (증명서)를 함께 돌려줍니다.
-import { Q, MathError } from "./rational.js";
+import { Q, MathError, checkTime } from "./rational.js";
 import { Poly } from "./poly.js";
 
 // 단항식: Map(var -> exp)
@@ -60,13 +60,14 @@ function lcmMono(a, b) {
 const termPoly = (m, c) => Poly.fromTerms([{ m: Array.isArray(m) ? m : [...m.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1)), c }]);
 
 /** f 를 기저로 나눔: { r, quots } */
-function reduce(f, basis, cmp) {
+function reduce(f, basis, cmp, maxReductionSteps = 4000) {
   let p = f;
   let r = new Poly();
   const quots = basis.map(() => new Poly());
   let guard = 0;
   while (!p.isZero()) {
-    if (++guard > 4000) throw new MathError("가정이 너무 복잡해서 계산을 멈췄어요.");
+    checkTime();
+    if (++guard > maxReductionSteps) throw new MathError("가정이 너무 복잡해서 계산을 멈췄어요.");
     const t = lt(p, cmp);
     let done = false;
     for (let i = 0; i < basis.length; i++) {
@@ -111,9 +112,13 @@ export function groebner(gens, opts = {}) {
   gens.forEach((g, i) => push(g, unit(i)));
   const pairs = [];
   for (let i = 0; i < basis.length; i++) for (let j = 0; j < i; j++) pairs.push([j, i]);
+  const maxPairs = Number.isFinite(opts.maxPairs) ? Math.max(0, Math.min(2000, Math.floor(opts.maxPairs))) : 300;
+  const maxBasis = Number.isFinite(opts.maxBasis) ? Math.max(1, Math.min(128, Math.floor(opts.maxBasis))) : 40;
+  const maxReductionSteps = Number.isFinite(opts.maxReductionSteps) ? Math.max(1, Math.min(20000, Math.floor(opts.maxReductionSteps))) : 4000;
   let steps = 0;
   while (pairs.length) {
-    if (++steps > 300 || basis.length > 40) throw new MathError("가정이 너무 복잡해서 계산을 멈췄어요.");
+    checkTime();
+    if (++steps > maxPairs || basis.length > maxBasis) throw new MathError("가정이 너무 복잡해서 계산을 멈췄어요.");
     const [i, j] = pairs.shift();
     const a = basis[i];
     const b = basis[j];
@@ -124,7 +129,7 @@ export function groebner(gens, opts = {}) {
     const mb = termPoly(quotMono(L, b.lt.mm), Q.ONE);
     const S = ma.mul(a.p).sub(mb.mul(b.p));
     let rep = a.rep.map((x, k) => x.mul(ma).sub(b.rep[k].mul(mb)));
-    const { r, quots } = reduce(S, basis, cmp);
+    const { r, quots } = reduce(S, basis, cmp, maxReductionSteps);
     if (r.isZero()) continue;
     quots.forEach((q, k) => {
       if (!q.isZero()) rep = rep.map((x, t) => x.sub(q.mul(basis[k].rep[t])));
@@ -139,7 +144,7 @@ export function groebner(gens, opts = {}) {
     /** f 가 가정들의 결합이면 계수 배열, 아니면 null */
     member(f) {
       if (!gens.length) return f.isZero() ? [] : null;
-      const { r, quots } = reduce(f, basis, cmp);
+      const { r, quots } = reduce(f, basis, cmp, maxReductionSteps);
       if (!r.isZero()) return null;
       let cof = gens.map(() => new Poly());
       quots.forEach((q, k) => {
@@ -149,7 +154,7 @@ export function groebner(gens, opts = {}) {
     },
     /** 기저로 나눈 나머지 (보여주기용) */
     remainder(f) {
-      return gens.length ? reduce(f, basis, cmp).r : f;
+      return gens.length ? reduce(f, basis, cmp, maxReductionSteps).r : f;
     },
   };
 }
