@@ -265,7 +265,7 @@ test("대수적 계수체 Q(√2)에서 고차 섬유의 Sturm 근 격리와 커
     baseVariable: "x",
     liftVariable: "y",
     decomposition: { ...decomposition, cells: decomposition.cells.map((c, i) =>
-      i === 1 ? { ...c, sign: -1 } : c) },
+      i === 1 ? { ...c, sign: 1 } : c) },
   };
   assert.equal(kernelCheck(tampered), false);
 });
