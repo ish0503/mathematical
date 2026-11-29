@@ -62,11 +62,6 @@ export function cadLiftAlgebraicLinearFiber(polynomials, baseRoot, baseVariable,
       !Array.isArray(polynomials) || !polynomials.length)
     throw new MathError("유효한 대수적 기저점과 두 변수가 필요해요.");
   const graphs = polynomials.map((p) => {
-    if (!(p instanceof Poly) || !p.equals(Poly.var(liftVariable).sub(
-      Poly.var(liftVariable).sub(p)
-    ))) {
-      // The exact structural condition is checked below without relying on syntax.
-    }
     if (!(p instanceof Poly) || p.degreeIn(liftVariable) !== 1 ||
         !p.coeffsIn(liftVariable)[1]?.isConst() ||
         !p.coeffsIn(liftVariable)[1].constValue().isOne() ||
