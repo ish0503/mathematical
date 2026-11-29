@@ -14,6 +14,8 @@ import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
 import { isolateAlgebraicFiberRoots } from "../public/engine/algebraic-field.js";
 import { cadLiftAlgebraicFiber } from "../public/engine/cad-algebraic-fiber.js";
 import { cadDecompose2D, cadProve2DNonnegative } from "../public/engine/cad-2d.js";
+import { RF } from "../public/engine/poly.js";
+import { proveNonneg } from "../public/engine/prove.js";
 import { cadLinearGraphArrangement, cadProveLinearNonnegative } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
@@ -386,6 +388,8 @@ test("일반 2변수 CAD가 SOS가 아닌 Motzkin 부등식을 자동 증명하�
   catch (e) { console.log("RAW_ERR", e?.message, e?.stack); }
   const direct = cadProve2DNonnegative(M, false, { eqs: [], ineqs: [] });
   console.log("DIRECT", direct?.proved, direct?.violatingCell, direct?.certificate ? kernelCheck(direct.certificate) : null);
+  const viaProof = proveNonneg(new RF(M), false);
+  console.log("PROVE", viaProof.ok, viaProof.cert?.type, viaProof.explain);
   console.log("AUTO", r.status, r.body);
   assert.equal(r.status, "ok");
   assert.equal(r.trust, "kernel");
