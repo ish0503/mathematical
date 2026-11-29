@@ -447,7 +447,7 @@ function monomialsUpTo(vars, d) {
  *  - 음의 단항식의 두 인수 분해 p·q 에 대한 (p-q), (p+q)
  * 이 후보들을 일반적인 조합 후보보다 먼저 탐색해 작은 열 예산에서도 놓치지 않게 합니다.
  */
-function targetedSosBases(T, maxDegree) {
+export function generateAuxiliaryLemmas(T, maxDegree = Math.floor(T.totalDegree() / 2)) {
   const out = [];
   const seen = new Set();
   const add = (p) => {
@@ -577,7 +577,7 @@ function psatzSearch(T, H, strict) {
   const mons = monomialsUpTo(vars, half);
   // 목표 다항식에서 직접 유도한 바탕을 먼저 배치합니다.
   // 열 예산에 닿더라도 핵심 SOS 후보가 일반 단항식 조합에 밀려 잘리지 않습니다.
-  const targeted = targetedSosBases(T, half);
+  const targeted = generateAuxiliaryLemmas(T, half);
   // Gram 행렬의 비대각 항을 명시적으로 탐색합니다.
   // p² + q² ± 2pq 는 (p ± q)² 이므로, 구조 유도 후보끼리의
   // 합·차를 먼저 만들면 단항식만 조합할 때 놓치던 SOS를 찾을 수 있습니다.
