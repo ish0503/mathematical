@@ -74,7 +74,7 @@ function rootBound(p) {
     const ratio = absQ(p[i]).div(lead);
     if (ratio.cmp(max) > 0) max = ratio;
   }
-  return ceilQ(max).valueOf ? Number(ceilQ(max) + 1n) : Number(ceilQ(max) + 1n);
+  return ceilQ(max) + 1n;
 }
 function countOpen(seq, p, lo, hi) {
   if (evaluate(p, lo).isZero() || evaluate(p, hi).isZero())
@@ -121,8 +121,8 @@ export function univariateSignCells(poly, variable, maxDepth = 100) {
   if (!p.length) return { variable, roots: [], cells: [{ left: null, right: null, sample: Q.ZERO, sign: 0 }], zero: true };
   if (p.length === 1) return { variable, roots: [], cells: [{ left: null, right: null, sample: Q.ZERO, sign: p[0].sign() }], zero: false };
   const bound = rootBound(p);
-  const lo = new Q(BigInt(-bound));
-  const hi = new Q(BigInt(bound));
+  const lo = new Q(-bound);
+  const hi = new Q(bound);
   const roots = [];
   const isolate = (a, b, count, depth) => {
     if (!count) return;
