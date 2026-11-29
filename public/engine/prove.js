@@ -779,7 +779,7 @@ export function proveNonneg(f, strict, H = NO_HYPS) {
     }
   }
   // 3) 일반 Gram 행렬 기반 SOS (정확 유리수 PSD 분해)
-  if (H.empty || !H.ineqs.length) {
+  if (!strict && (H.empty || !H.ineqs.length)) {
     const gram = gramSearch(T);
     if (gram) {
       explain.push("일반 Gram 행렬 zᵀQz의 정확한 유리수 PSD 분해를 커널에서 검증했어요.");
