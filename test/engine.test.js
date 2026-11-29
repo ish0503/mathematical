@@ -13,7 +13,7 @@ import { cadLiftRationalFiber } from "../public/engine/cad-lift.js";
 import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
 import { isolateAlgebraicFiberRoots } from "../public/engine/algebraic-field.js";
 import { cadLiftAlgebraicFiber } from "../public/engine/cad-algebraic-fiber.js";
-import { cadDecompose2D } from "../public/engine/cad-2d.js";
+import { cadDecompose2D, cadProve2DNonnegative } from "../public/engine/cad-2d.js";
 
 import { cadLinearGraphArrangement, cadProveLinearNonnegative } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
@@ -386,6 +386,20 @@ test("일반 2변수 CAD가 SOS가 아닌 Motzkin 부등식을 자동 증명하�
   assert.equal(r.status, "ok");
   assert.equal(r.trust, "kernel");
   assert.ok(r.steps.some((step) => step.html.includes("CAD")));
+});
+
+
+test("2변수 CAD는 첫 투영 방향의 차수 제한을 만나면 변수 순서를 바꿔 증명", () => {
+  const a = Poly.var("a"), z = Poly.var("z");
+  const target = z.pow(8).mul(a.pow(2))
+    .add(z.pow(4).mul(a.pow(4)))
+    .add(Poly.const(1))
+    .sub(z.pow(4).mul(a.pow(2)).scale(new Q(3n)));
+  const result = cadProve2DNonnegative(target, false, { eqs: [], ineqs: [] });
+  assert.equal(result?.proved, true);
+  assert.equal(result.certificate.arrangement.baseVariable, "z");
+  assert.equal(result.certificate.arrangement.liftVariable, "a");
+  assert.equal(kernelCheck(result.certificate), true);
 });
 
 test("Sturm 수열로 실근 개수와 부호 불변 셀을 정확히 분해", () => {
