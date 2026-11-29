@@ -239,6 +239,7 @@ function doDefine(line, rest, defs, scope, P) {
   const head = params.length ? `${toHtml({ type: "call", name, args: params.map((p) => ({ type: "var", name: p })) })}` : Vh(name);
   const r = result(line, "define", "ok", `${head} = ${toHtml(body)}`);
   r.body.push(prev ? "이전 정의를 새 정의로 바꿨어요." : params.length ? `함수 ${Vh(name)} 를 정의했어요.` : `${Vh(name)} 를 정의했어요.`);
+  r.lean = { def: { name, params, body } };
   if (toText(rfToAst(alg)) !== toText(body)) r.body.push(`정리하면 ${head} = ${rfHtml(alg)}`);
   if (!params.length && alg.isConst() && !alg.constValue().isInt()) r.body.push(`≈ ${fmtNum(alg.constValue().toNumber())}`);
   return r;
@@ -308,6 +309,7 @@ function doCompute(line, rest, scope, P) {
     r.steps = uniq.slice(1).map((a) => ({ html: "= " + toHtml(a), status: "ok" }));
   }
   r.text = rfText(value);
+  r.lean = { compute: { ast: shown, value, assigns: assigns.size } };
   const vars = [...value.vars()].filter((v) => v !== "π" && v !== "e");
   if (!vars.length) {
     const x = value.evalNum({});
@@ -421,6 +423,7 @@ function doSolve(line, rest, scope, P) {
   if (answers.length) r.body.push("<b>답:</b> " + answers.join("<br>"));
   else if (!sol.complex.length) r.body.push("<b>답:</b> 해가 없어요.");
   if (sol.complex.length) r.body.push("<b>복소수 해:</b> " + sol.complex.join(", "));
+  r.lean = { solve: { eqs: eqs.map((e) => e.ast), solutions: sol.solutions.filter((m) => [...m.values()].every((x) => x.value && !x.numericOnly)) } };
   r.text = sol.solutions.map((s) => [...s.keys()].sort().map((v) => `${v}=${s.get(v).value ? rfText(s.get(v).value) : "≈" + fmtNum(s.get(v).approx)}`).join(",")).join("; ");
   return r;
 }
@@ -599,6 +602,7 @@ function checkRel(line, ast, scope) {
     const truth = ast.op === "=" ? eq : !eq;
     const r = result(line, "check", truth ? "ok" : "err", `${toHtml(ast)} — ${truth ? "참" : "거짓"}${vars.length && ast.op === "=" && eq ? " (항상 성립하는 항등식)" : ""}`);
     r.truth = truth;
+    if (truth && ast.op === "=") r.lean = { ast, hyps: [] };
     if (eq && c.how !== "numeric") r.trust = "kernel";
     if (eq && c.how === "numeric") {
       r.status = "warn";
@@ -641,6 +645,7 @@ function ineqResult(line, ast, pr, kind) {
   if (pr.unknown) r.body.push("여러 값을 넣어 봤을 때 반례는 없었지만, 증명 방법(인수분해·완전제곱)을 찾지 못했어요.");
   r.truth = pr.ok;
   if (pr.ok) r.trust = "kernel";
+  if (pr.ok) r.lean = { ast, hyps: [] };
   return r;
 }
 
@@ -668,6 +673,7 @@ function doAutoProve(line, rest, scope, P, hypAsts, name, theorems) {
       r.proven = pr.how !== "numeric";
       r.trust = pr.how === "numeric" ? "numeric" : "kernel";
       r.H = H;
+      r.lean = { ast, hyps: hypAsts, name };
       return r;
     }
     // 합(Σ)이 있으면 귀납법으로 다시 시도
@@ -695,6 +701,7 @@ function doAutoProve(line, rest, scope, P, hypAsts, name, theorems) {
   r.title = title + r.title.slice(toHtml(ast).length);
   r.proven = pr.ok;
   r.H = H;
+  if (pr.ok) r.lean = { ast, hyps: hypAsts, name };
   return r;
 }
 
@@ -869,6 +876,7 @@ function proveInduction(line, goal, scope, P, hypAsts, name, n, start, title0) {
   r.steps = steps;
   r.proven = ok;
   r.trust = ok ? "kernel" : null;
+  if (ok) r.lean = { ast: goal, hyps: hypAsts, name, induction: { n, start } };
   r.body.push(`${Vh(n)} 는 ${start} 이상의 정수로 봐요.`);
   r.H = buildHyps(hypsOf([...hypAsts, nGe], scope));
   void P;
@@ -1144,6 +1152,7 @@ function checkProof(line, name, goal, hypAsts, stepsSrc, scope, P, theorems) {
   r.steps = allSteps;
   r.proven = ok;
   r.trust = ok ? trust : null;
+  if (ok && goal.type === "rel") r.lean = { ast: goal, hyps: hypAsts, name, manual: true };
   if (ok && trust === "numeric") {
     r.status = "warn";
     r.body.push("일부 단계는 수치로만 확인했어요.");
