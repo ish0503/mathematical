@@ -157,6 +157,35 @@ test("Sturm 수열로 실근 개수와 부호 불변 셀을 정확히 분해", (
   assert.throws(() => sturmSequence(x.add(Poly.var("y")), "x"), /한 변수/);
 });
 
+test("Sturm 부호 분해 증명서는 커널이 독립 재계산하고 변조를 거부", () => {
+  const x = Poly.var("x");
+  const p = x.pow(5).sub(x);
+  const decomposition = univariateSignCells(p, "x");
+  const cert = { type: "sturm", poly: p, variable: "x", decomposition };
+  assert.equal(kernelCheck(cert), true);
+
+  const wrongCount = { ...cert, decomposition: { ...decomposition, roots: decomposition.roots.slice(1) } };
+  assert.equal(kernelCheck(wrongCount), false);
+
+  const wrongSign = {
+    ...cert,
+    decomposition: {
+      ...decomposition,
+      cells: decomposition.cells.map((cell, i) => i === 0 ? { ...cell, sign: -cell.sign } : cell),
+    },
+  };
+  assert.equal(kernelCheck(wrongSign), false);
+
+  const badInterval = {
+    ...cert,
+    decomposition: {
+      ...decomposition,
+      roots: decomposition.roots.map((root, i) => i === 0 ? { lo: root.lo, hi: root.lo } : root),
+    },
+  };
+  assert.equal(kernelCheck(badInterval), false);
+});
+
 test("자동 보조정리 생성은 목표식의 제곱근과 음의 항 분해를 활용", () => {
   const a = Poly.var("a");
   const b = Poly.var("b");
