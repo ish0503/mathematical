@@ -376,6 +376,14 @@ test("일반 고차 다항식의 완전 2차원 CAD는 대수적 기저점과 �
   assert.throws(() => cadDecompose2D([y.sub(Poly.var("z"))], "x", "y"), /유리수 다항식/);
 });
 
+
+test("일반 2변수 CAD가 SOS가 아닌 Motzkin 부등식을 자동 증명하고 커널 검증", () => {
+  const r = one("자동증명 x^4*y^2 + x^2*y^4 + 1 >= 3*x^2*y^2");
+  assert.equal(r.status, "ok");
+  assert.equal(r.trust, "kernel");
+  assert.match(r.body.join(" "), /CAD/);
+});
+
 test("Sturm 수열로 실근 개수와 부호 불변 셀을 정확히 분해", () => {
   const x = Poly.var("x");
   const cubic = x.mul(x).mul(x).sub(x);
