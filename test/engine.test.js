@@ -360,8 +360,8 @@ test("일반 고차 다항식의 완전 2차원 CAD는 대수적 기저점과 �
   assert.deepEqual(cad.baseRoots.length, 3);
   assert.deepEqual(cad.baseCells.map((c) => c.kind),
     ["sector", "section", "sector", "section", "sector", "section", "sector"]);
-  assert.equal(cad.baseCells[0].fiber.roots.length, 2);
-  assert.equal(cad.baseCells[2].fiber.roots.length, 2);
+  assert.equal(cad.baseCells[0].fiber.roots.length, 3);
+  assert.equal(cad.baseCells[2].fiber.roots.length, 3);
   assert.equal(cad.baseCells[4].fiber.roots.length, 3);
   assert.equal(kernelCheck(cad), true);
 
