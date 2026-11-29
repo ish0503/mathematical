@@ -4,6 +4,7 @@ import { run } from "../public/engine/interpreter.js";
 import { EXAMPLES } from "../public/examples.js";
 import { Poly } from "../public/engine/poly.js";
 import { kernelCheck } from "../public/engine/kernel.js";
+import { groebner } from "../public/engine/groebner.js";
 
 const one = (src) => {
   const rs = run(src);
@@ -116,6 +117,10 @@ test("기본 제곱 차이도 커널 증명서로 검증", () => {
   const r = one("자동증명 a^2+b^2 >= 2*a*b");
   assert.equal(r.status, "ok");
   assert.equal(r.trust, "kernel");
+});
+
+test("Gröbner 탐색은 사용자 지정 S-쌍 예산을 지킴", () => {
+  assert.throws(() => groebner([Poly.var("x"), Poly.var("y")], { maxPairs: 0 }), /복잡/);
 });
 
 test("커널은 잘못된 영 다항식 증명서를 거부", () => {
