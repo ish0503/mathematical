@@ -524,7 +524,28 @@ function psatzSearch(T, H, strict) {
   // 목표 다항식에서 직접 유도한 바탕을 먼저 배치합니다.
   // 열 예산에 닿더라도 핵심 SOS 후보가 일반 단항식 조합에 밀려 잘리지 않습니다.
   const targeted = targetedSosBases(T, half);
-  const bases = [...targeted];
+  // Gram 행렬의 비대각 항을 명시적으로 탐색합니다.
+  // p² + q² ± 2pq 는 (p ± q)² 이므로, 구조 유도 후보끼리의
+  // 합·차를 먼저 만들면 단항식만 조합할 때 놓치던 SOS를 찾을 수 있습니다.
+  const guided = targeted.filter((b) => b.deg > 0 && b.deg <= half).slice(0, 64);
+  const guidedMix = [];
+  const guidedSeen = new Set();
+  const addGuided = (p) => {
+    if (p.isZero() || p.totalDegree() > half || guidedMix.length >= 256) return;
+    const key = [...p.terms.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, t]) => `${k}:${t.c.toString()}`).join("|");
+    if (guidedSeen.has(key)) return;
+    guidedSeen.add(key);
+    guidedMix.push({ deg: p.totalDegree(), poly: p });
+  };
+  for (let i = 0; i < guided.length && guidedMix.length < 256; i++) {
+    for (let j = i + 1; j < guided.length && guidedMix.length < 256; j++) {
+      if (Math.max(guided[i].deg, guided[j].deg) > half) continue;
+      addGuided(guided[i].poly.add(guided[j].poly));
+      addGuided(guided[i].poly.sub(guided[j].poly));
+    }
+  }
+  const bases = [...guidedMix, ...targeted];
   for (const a of mons) if (a.deg >= 1) bases.push({ deg: a.deg, poly: a.poly });
   for (let i = 0; i < mons.length; i++)
     for (let j = i + 1; j < mons.length; j++) {
@@ -572,12 +593,12 @@ function psatzSearch(T, H, strict) {
   // 목표식에서 유도한 저차 다항식 바탕끼리의 곱도 제곱 후보로 넣습니다.
   // 예: (ab-cd)^2, (a²-b²)^2 와 같은 구조를 놓치지 않습니다.
   if (d >= 4) {
-    const guided = targeted.filter((b) => b.deg > 0 && b.deg <= Math.floor(d / 2)).slice(0, 48);
-    for (let i = 0; i < guided.length; i++)
-      for (let j = i; j < guided.length; j++) {
-        if (guided[i].deg + guided[j].deg > half) continue;
-        const q = guided[i].poly.mul(guided[j].poly);
-        addCol(q.mul(q), { sq: [guided[i].poly, guided[j].poly], hyps: [] });
+    const products = guided.slice(0, 48);
+    for (let i = 0; i < products.length && cols.length < 1500; i++)
+      for (let j = i; j < products.length && cols.length < 1500; j++) {
+        if (products[i].deg + products[j].deg > half) continue;
+        const q = products[i].poly.mul(products[j].poly);
+        addCol(q.mul(q), { sq: [products[i].poly, products[j].poly], hyps: [] });
       }
   }
   // 등식 가정 × 단항식 (부호 자유)
