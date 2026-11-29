@@ -121,6 +121,19 @@ test("기본 제곱 차이도 커널 증명서로 검증", () => {
   assert.equal(r.trust, "kernel");
 });
 
+test("비선형 등식 가정은 Gröbner 아이디얼 증명서로 결합", () => {
+  const r = one(`정리 gb: 2*x^2 = 1
+가정 x^2 + y^2 = 1
+가정 x^2 - y^2 = 0
+증명 자동`);
+  assert.equal(r.status, "ok");
+  assert.equal(r.trust, "kernel");
+  const notEntailed = one(`정리 gb: 2*x^2 = 1
+가정 x^2 + y^2 = 1
+증명 자동`);
+  assert.equal(notEntailed.status, "err");
+});
+
 test("Gröbner 탐색은 사용자 지정 S-쌍 예산을 지킴", () => {
   assert.throws(() => groebner([Poly.var("x"), Poly.var("y")], { maxPairs: 0 }), /복잡/);
 });
