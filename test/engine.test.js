@@ -4,7 +4,7 @@ import { run } from "../public/engine/interpreter.js";
 import { EXAMPLES } from "../public/examples.js";
 import { Poly } from "../public/engine/poly.js";
 import { Q } from "../public/engine/rational.js";
-import { gramSearch } from "../public/engine/prove.js";
+import { gramSearch, generateAuxiliaryLemmas } from "../public/engine/prove.js";
 import { kernelCheck } from "../public/engine/kernel.js";
 import { groebner } from "../public/engine/groebner.js";
 
@@ -136,6 +136,17 @@ test("비선형 등식 가정은 Gröbner 아이디얼 증명서로 결합", () 
 
 test("Gröbner 탐색은 사용자 지정 S-쌍 예산을 지킴", () => {
   assert.throws(() => groebner([Poly.var("x"), Poly.var("y")], { maxPairs: 0 }), /복잡/);
+});
+
+test("자동 보조정리 생성은 목표식의 제곱근과 음의 항 분해를 활용", () => {
+  const a = Poly.var("a");
+  const b = Poly.var("b");
+  const a2 = a.mul(a);
+  const b2 = b.mul(b);
+  const target = a2.mul(a2).add(b2.mul(b2)).sub(a2.mul(b2).scale(new Q(2n)));
+  const lemmas = generateAuxiliaryLemmas(target, 2);
+  assert.ok(lemmas.some(({ poly }) => poly.sub(a2.sub(b2)).isZero()));
+  assert.ok(lemmas.some(({ poly }) => poly.sub(a2.add(b2)).isZero()));
 });
 
 test("일반 Gram 행렬 SOS는 정확한 PSD 분해로 커널 검증", () => {
