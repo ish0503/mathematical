@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { run } from "../public/engine/interpreter.js";
 import { EXAMPLES } from "../public/examples.js";
+import { Poly } from "../public/engine/poly.js";
+import { kernelCheck } from "../public/engine/kernel.js";
 
 const one = (src) => {
   const rs = run(src);
@@ -108,6 +110,17 @@ test("SOS 확장: 3변수 4차 대칭 부등식", () => {
   const r = one("자동증명 a^4+b^4+c^4 >= a^2*b^2+b^2*c^2+c^2*a^2");
   assert.equal(r.status, "ok");
   assert.equal(r.trust, "kernel");
+});
+
+test("기본 제곱 차이도 커널 증명서로 검증", () => {
+  const r = one("자동증명 a^2+b^2 >= 2*a*b");
+  assert.equal(r.status, "ok");
+  assert.equal(r.trust, "kernel");
+});
+
+test("커널은 잘못된 영 다항식 증명서를 거부", () => {
+  assert.equal(kernelCheck({ type: "zero", poly: new Poly() }), true);
+  assert.equal(kernelCheck({ type: "zero", poly: Poly.var("x") }), false);
 });
 
 test("자동 증명 실패는 거짓 증명 대신 반례 또는 미해결로 남김", () => {
