@@ -513,6 +513,60 @@ const colMap = (p) => {
 };
 
 /** 목표 T ≥ 0 (strict: > 0) 를 "0 이상인 항들의 합" 으로 쓰는 증명서를 선형계획법으로 찾습니다. */
+
+/**
+ * 일반 Gram 행렬 탐색.
+ * f = zᵀQz 를 계수 일치 LP로 찾고, Q를 유리수 rank-one 합으로 인증합니다.
+ * 대각/두 좌표 벡터의 정확한 PSD 분해를 사용합니다.
+ */
+export function gramSearch(T) {
+  const vars = [...T.vars(true)].filter((v) => !isAtom(v)).sort();
+  if (!vars.length || vars.length > 4 || T.totalDegree() > 8) return null;
+  const half = Math.floor(T.totalDegree() / 2);
+  const basis = monomialsUpTo(vars, half).map((m) => m.poly);
+  if (!basis.length || basis.length > 40) return null;
+  const cols = [];
+  const vectors = [];
+  const seen = new Set();
+  const addVector = (entries) => {
+    const vector = Array.from({ length: basis.length }, () => Q.ZERO);
+    for (const [i, c] of entries) vector[i] = c;
+    let poly = new Poly();
+    for (let i = 0; i < basis.length; i++) {
+      if (vector[i].isZero()) continue;
+      for (let j = 0; j < basis.length; j++) {
+        if (!vector[j].isZero()) poly = poly.add(basis[i].mul(basis[j]).scale(vector[i].mul(vector[j])));
+      }
+    }
+    if (poly.isZero() || cols.length >= 1000) return;
+    const key = [...poly.terms.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, t]) => `${k}:${t.c.toString()}`).join("|");
+    if (seen.has(key)) return;
+    seen.add(key);
+    cols.push(colMap(poly));
+    vectors.push(vector);
+  };
+  for (let i = 0; i < basis.length; i++) addVector([[i, Q.ONE]]);
+  for (let i = 0; i < basis.length; i++) for (let j = i + 1; j < basis.length; j++) {
+    addVector([[i, Q.ONE], [j, Q.ONE]]);
+    addVector([[i, Q.ONE], [j, Q.ONE.neg()]]);
+  }
+  const solution = feasible(cols, colMap(T));
+  if (!solution) return null;
+  const gram = Array.from({ length: basis.length }, () => Array.from({ length: basis.length }, () => Q.ZERO));
+  const decomposition = [];
+  solution.forEach((weight, k) => {
+    if (weight.isZero()) return;
+    const vector = vectors[k];
+    decomposition.push({ weight, vector });
+    for (let i = 0; i < basis.length; i++) for (let j = 0; j < basis.length; j++)
+      if (!vector[i].isZero() && !vector[j].isZero())
+        gram[i][j] = gram[i][j].add(weight.mul(vector[i]).mul(vector[j]));
+  });
+  const cert = { type: "gram", target: T, basis, gram, decomposition };
+  return kernelCheck(cert) ? cert : null;
+}
+
 function psatzSearch(T, H, strict) {
   const vars = [...new Set([...T.vars(true), ...H.ineqs.flatMap((g) => [...g.poly.vars(true)]), ...H.eqs.flatMap((e) => [...e.vars(true)])])];
   if (vars.some((v) => isAtom(v) && ["root", "sin", "cos"].includes(atoms.get(v).fn)) || vars.length > 4) return null;
@@ -724,7 +778,15 @@ export function proveNonneg(f, strict, H = NO_HYPS) {
       }
     }
   }
-  // 3) 선형계획법으로 "0 이상인 항들의 합" 찾기 (가정 포함)
+  // 3) 일반 Gram 행렬 기반 SOS (정확 유리수 PSD 분해)
+  if (H.empty || !H.ineqs.length) {
+    const gram = gramSearch(T);
+    if (gram) {
+      explain.push("일반 Gram 행렬 zᵀQz의 정확한 유리수 PSD 분해를 커널에서 검증했어요.");
+      return { ok: true, cert: gram, explain };
+    }
+  }
+  // 4) 선형계획법으로 "0 이상인 항들의 합" 찾기 (가정 포함)
   let cert = null;
   try {
     cert = psatzSearch(T, H, strict);
