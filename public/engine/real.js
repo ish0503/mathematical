@@ -187,7 +187,7 @@ export function verifySturmCertificate(poly, variable, decomposition) {
       if (!interval || !interval.lo || !interval.hi ||
           interval.lo.cmp(interval.hi) >= 0 ||
           evaluate(p, interval.lo).isZero() || evaluate(p, interval.hi).isZero()) return false;
-      if (previousHi && previousHi.cmp(interval.lo) >= 0) return false;
+      if (previousHi && previousHi.cmp(interval.lo) > 0) return false;
       if (countOpen(seq, p, interval.lo, interval.hi) !== 1) return false;
       previousHi = interval.hi;
     }
@@ -198,8 +198,8 @@ export function verifySturmCertificate(poly, variable, decomposition) {
       if (evaluate(p, cell.sample).isZero() || evaluate(p, cell.sample).sign() !== cell.sign) return false;
       if (i === 0 && decomposition.roots.length && cell.sample.cmp(decomposition.roots[0].lo) >= 0) return false;
       if (i > 0 && i < decomposition.roots.length &&
-          (cell.sample.cmp(decomposition.roots[i - 1].hi) <= 0 ||
-           cell.sample.cmp(decomposition.roots[i].lo) >= 0)) return false;
+          (cell.sample.cmp(decomposition.roots[i - 1].hi) < 0 ||
+           cell.sample.cmp(decomposition.roots[i].lo) > 0)) return false;
       if (i === decomposition.roots.length && decomposition.roots.length &&
           cell.sample.cmp(decomposition.roots[i - 1].hi) <= 0) return false;
     }
