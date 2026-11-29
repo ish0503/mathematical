@@ -65,7 +65,7 @@ export function verifyCadAlgebraicFiberCertificate(cert) {
     const expected = cadLiftAlgebraicFiber(
       cert.input, cert.baseRoot, cert.baseVariable, cert.liftVariable, cert.options || {},
     );
-    if (!compareAlgebraicRoots(expected.baseRoot, cert.baseRoot) ||
+    if (compareAlgebraicRoots(expected.baseRoot, cert.baseRoot) !== 0 ||
         expected.roots.length !== cert.roots?.length ||
         expected.cells.length !== cert.cells?.length ||
         expected.decompositions.length !== cert.decompositions?.length) return false;
