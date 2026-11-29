@@ -9,6 +9,7 @@ import { verifyCadAlgebraicLinearFiberCertificate } from "./cad-algebraic.js";
 import { verifyCadLinearGraphArrangement, verifyCadLinearNonnegativeCertificate } from "./cad-linear.js";
 import { verifyAlgebraicFiberSturmCertificate } from "./algebraic-field.js";
 import { verifyCadAlgebraicFiberCertificate } from "./cad-algebraic-fiber.js";
+import { verifyCad2DCertificate } from "./cad-2d.js";
 import { verifyAlgebraicRoot, signAtAlgebraicRoot, verifyAlgebraicOperation } from "./algebraic.js";
 
 const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
@@ -24,6 +25,8 @@ const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
 export function kernelCheck(cert) {
   try {
     switch (cert.type) {
+      case "cad-2d":
+        return verifyCad2DCertificate(cert);
       case "cad-rational-fiber":
         return verifyCadRationalFiberCertificate(cert);
       case "cad-algebraic-linear-fiber":
