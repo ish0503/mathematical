@@ -442,6 +442,70 @@ function monomialsUpTo(vars, d) {
   });
 }
 
+/** 목표 다항식의 항 구조를 이용해 SOS 탐색에 유용한 제곱 바탕을 먼저 만듭니다.
+ *  - 양의 완전제곱 단항식들의 쌍 차이
+ *  - 음의 단항식의 두 인수 분해 p·q 에 대한 (p-q), (p+q)
+ * 이 후보들을 일반적인 조합 후보보다 먼저 탐색해 작은 열 예산에서도 놓치지 않게 합니다.
+ */
+function targetedSosBases(T, maxDegree) {
+  const out = [];
+  const seen = new Set();
+  const add = (p) => {
+    if (p.isZero()) return;
+    const key = [...p.terms.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, t]) => `${k}:${t.c.toString()}`)
+      .join("|");
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ deg: p.totalDegree(), poly: p });
+  };
+  const mono = (m) => Poly.fromTerms([{ m, c: Q.ONE }]);
+  const roots = [];
+  for (const { m, c } of T.terms.values()) {
+    if (c.sign() <= 0 || m.some(([, e]) => e % 2 !== 0)) continue;
+    const half = m.map(([v, e]) => [v, e / 2]).filter(([, e]) => e > 0);
+    const p = mono(half);
+    if (p.totalDegree() <= maxDegree) roots.push(p);
+  }
+  // 양의 제곱근 단항식끼리의 차와 합: 교차항을 상쇄하는 SOS 후보
+  for (let i = 0; i < roots.length; i++) {
+    for (let j = i + 1; j < roots.length; j++) {
+      add(roots[i].sub(roots[j]));
+      add(roots[i].add(roots[j]));
+    }
+  }
+  // 음의 단항식 m 에 대해 m=pq 인 모든 균형 분할을 찾음
+  for (const { m, c } of T.terms.values()) {
+    if (c.sign() >= 0) continue;
+    const splits = [];
+    const rec = (i, left, right, dl, dr) => {
+      if (i === m.length) {
+        if (dl <= maxDegree && dr <= maxDegree) {
+          splits.push([left, right]);
+        }
+        return;
+      }
+      const [v, e] = m[i];
+      for (let k = 0; k <= e; k++) {
+        const ndl = dl + k;
+        const ndr = dr + e - k;
+        if (ndl > maxDegree || ndr > maxDegree) continue;
+        rec(i + 1, k ? [...left, [v, k]] : left, e - k ? [...right, [v, e - k]] : right, ndl, ndr);
+      }
+    };
+    rec(0, [], [], 0, 0);
+    for (const [a, b] of splits) {
+      const pa = mono(a);
+      const pb = mono(b);
+      if (pa.equals(pb)) continue;
+      add(pa.sub(pb));
+      add(pa.add(pb));
+    }
+  }
+  return out;
+}
+
 const colMap = (p) => {
   const m = new Map();
   for (const [k, t] of p.terms) m.set(k, t.c);
@@ -457,9 +521,11 @@ function psatzSearch(T, H, strict) {
   if (d > 8) return null;
   const half = Math.floor(d / 2);
   const mons = monomialsUpTo(vars, half);
-  // 제곱할 바탕: 단항식, 단항식 ± 단항식
+  // 제곱할 바탕: 단항식 → 목표 구조에 맞춘 후보 → 일반 단항식 쌍.
+  // 목표 구조 후보를 먼저 넣어 열 예산에 걸려도 중요한 SOS 항이 잘리지 않게 합니다.
   const bases = [];
   for (const a of mons) if (a.deg >= 1) bases.push({ deg: a.deg, poly: a.poly });
+  bases.push(...targetedSosBases(T, half));
   for (let i = 0; i < mons.length; i++)
     for (let j = i + 1; j < mons.length; j++) {
       const dg = Math.max(mons[i].deg, mons[j].deg);
