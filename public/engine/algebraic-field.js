@@ -395,3 +395,39 @@ export function signAtAlgebraicFiberRoot(root, target, maxRefinements = 256) {
     return null;
   } catch { return null; }
 }
+
+
+/** Refine a certified algebraic fiber root once without changing its exact value. */
+export function refineAlgebraicFiberRoot(root) {
+  const F = new AlgebraicField(root.baseRoot);
+  return refineFiberRoot(root, F);
+}
+
+/** Return an ordered list of distinct fiber roots with pairwise disjoint intervals. */
+export function orderAlgebraicFiberRoots(roots, maxRefinements = 256) {
+  const sorted = [];
+  for (const root of roots) {
+    let inserted = false;
+    for (let i = 0; i < sorted.length; i++) {
+      const cmp = compareAlgebraicFiberRoots(root, sorted[i], maxRefinements);
+      if (cmp === null) throw new MathError("대수적 섬유 근의 순서를 판정하지 못했어요.");
+      if (cmp === 0) { inserted = true; break; }
+      if (cmp < 0) { sorted.splice(i, 0, root); inserted = true; break; }
+    }
+    if (!inserted) sorted.push(root);
+  }
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    let left = sorted[i], right = sorted[i + 1], separated = false;
+    for (let j = 0; j < maxRefinements; j++) {
+      if (left.hi.cmp(right.lo) < 0) { separated = true; break; }
+      if (left.hi.sub(left.lo).cmp(right.hi.sub(right.lo)) >= 0)
+        left = refineAlgebraicFiberRoot(left);
+      else right = refineAlgebraicFiberRoot(right);
+    }
+    if (!separated && left.hi.cmp(right.lo) < 0) separated = true;
+    if (!separated) throw new MathError("서로 다른 섬유 근의 구간을 분리하지 못했어요.");
+    sorted[i] = left;
+    sorted[i + 1] = right;
+  }
+  return sorted;
+}
