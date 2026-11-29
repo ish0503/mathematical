@@ -90,7 +90,9 @@ export class AlgebraicField {
   mul(a, b) { return this.reduce(mul(this.element(a), this.element(b))); }
   sign(a) {
     const p = fromCoeffArray(this.reduce(this.element(a)), this.variable);
-    return signAtAlgebraicRoot(this.root, p);
+    const sign = signAtAlgebraicRoot(this.root, p);
+    if (sign === null) throw new MathError("대수적 계수의 부호를 판정하지 못했어요.");
+    return sign;
   }
   isZero(a) { return this.sign(a) === 0; }
   inverse(a) {
@@ -297,7 +299,9 @@ export function verifyAlgebraicFiberSturmCertificate(cert) {
     for (let i = 0; i < expected.cells.length; i++) {
       const a = expected.cells[i], b = cert.decomposition.cells[i];
       if (!b || a.sign !== b.sign ||
-          (a.sample ? !(b.sample instanceof Q) || a.sample.cmp(b.sample) !== 0 : b.sample !== undefined)) return false;
+          (a.sample ? !(b.sample instanceof Q) || a.sample.cmp(b.sample) !== 0 : b.sample !== undefined) ||
+          (a.left ? !(b.left instanceof Q) || a.left.cmp(b.left) !== 0 : b.left !== null) ||
+          (a.right ? !(b.right instanceof Q) || a.right.cmp(b.right) !== 0 : b.right !== null)) return false;
     }
     return true;
   } catch { return false; }
