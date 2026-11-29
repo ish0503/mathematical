@@ -252,7 +252,10 @@ export function isolateAlgebraicFiberRoots(poly, baseRoot, baseVariable, liftVar
   const roots = [];
   const isolate = (a, b, count, depth) => {
     if (!count) return;
-    if (count === 1) { roots.push({ lo: a, hi: b }); return; }
+    if (count === 1) {
+      roots.push({ lo: a, hi: b, coefficients, baseRoot, baseVariable, liftVariable });
+      return;
+    }
     if (depth >= (options.maxDepth ?? 128))
       throw new MathError("대수적 섬유의 실근을 충분히 분리하지 못했어요.");
     const mid = chooseSplitField(coefficients, a, b, F);
@@ -305,4 +308,90 @@ export function verifyAlgebraicFiberSturmCertificate(cert) {
     }
     return true;
   } catch { return false; }
+}
+
+
+function gcdField(a, b, F) {
+  a = trimField(a.slice(), F);
+  b = trimField(b.slice(), F);
+  while (b.length) {
+    const r = divRemField(a, b, F).r;
+    a = b;
+    b = r;
+  }
+  if (!a.length) return [];
+  const leadInv = F.inverse(a[a.length - 1]);
+  return a.map((c) => F.mul(c, leadInv));
+}
+function countRootsInIntervalField(poly, lo, hi, F) {
+  if (lo.cmp(hi) >= 0) return 0;
+  const seq = sturmField(poly, F);
+  if (F.sign(evaluateField(poly, [lo], F)) === 0 ||
+      F.sign(evaluateField(poly, [hi], F)) === 0) return -1;
+  return countOpenField(seq, poly, lo, hi, F);
+}
+function refineFiberRoot(root, F) {
+  const p = root.coefficients;
+  const mid = chooseSplitField(p, root.lo, root.hi, F);
+  const seq = sturmField(p, F);
+  const left = countOpenField(seq, p, root.lo, mid, F);
+  if (left === 1) return { ...root, hi: mid };
+  if (left === 0 && countOpenField(seq, p, mid, root.hi, F) === 1)
+    return { ...root, lo: mid };
+  throw new MathError("대수적 섬유 근 구간을 세분화하지 못했어요.");
+}
+
+/** Compare two roots in the same algebraic coefficient field. */
+export function compareAlgebraicFiberRoots(a, b, maxRefinements = 256) {
+  try {
+    if (!a || !b || a.liftVariable !== b.liftVariable ||
+        compareAlgebraicRoots(a.baseRoot, b.baseRoot) !== 0) return null;
+    const F = new AlgebraicField(a.baseRoot);
+    const common = gcdField(a.coefficients, b.coefficients, F);
+    if (common.length > 1) {
+      const lo = a.lo.cmp(b.lo) > 0 ? a.lo : b.lo;
+      const hi = a.hi.cmp(b.hi) < 0 ? a.hi : b.hi;
+      if (lo.cmp(hi) < 0 && countRootsInIntervalField(common, lo, hi, F) === 1) return 0;
+    }
+    let x = a, y = b;
+    for (let i = 0; i < maxRefinements; i++) {
+      if (x.hi.cmp(y.lo) <= 0) return -1;
+      if (y.hi.cmp(x.lo) <= 0) return 1;
+      if (x.hi.sub(x.lo).cmp(y.hi.sub(y.lo)) >= 0) x = refineFiberRoot(x, F);
+      else y = refineFiberRoot(y, F);
+    }
+    return null;
+  } catch { return null; }
+}
+
+/** Determine sign of q(alpha,beta) for beta represented by a fiber root. */
+export function signAtAlgebraicFiberRoot(root, target, maxRefinements = 256) {
+  try {
+    if (!root || !(target instanceof Poly)) return null;
+    const F = new AlgebraicField(root.baseRoot);
+    const q = trimField(target.coeffsIn(root.liftVariable).map((c) => F.element(c)), F);
+    if (!q.length) return 0;
+    const common = gcdField(root.coefficients, q, F);
+    if (common.length > 1 &&
+        countRootsInIntervalField(common, root.lo, root.hi, F) === 1) return 0;
+    let currentRoot = root;
+    let currentBase = root.baseRoot;
+    for (let i = 0; i < maxRefinements; i++) {
+      const yRange = { lo: currentRoot.lo, hi: currentRoot.hi };
+      let range = { lo: Q.ZERO, hi: Q.ZERO };
+      for (let j = q.length - 1; j >= 0; j--) {
+        const coeff = q[j];
+        let coeffRange;
+        if (F.sign(coeff) === 0) coeffRange = { lo: Q.ZERO, hi: Q.ZERO };
+        else coeffRange = evaluateInterval(coeff, { lo: currentBase.lo, hi: currentBase.hi });
+        range = intervalMul(range, yRange);
+        range = intervalAdd(range, coeffRange);
+      }
+      if (range.lo.sign() > 0) return 1;
+      if (range.hi.sign() < 0) return -1;
+      currentBase = refineAlgebraicRoot(currentBase);
+      currentRoot = refineFiberRoot(currentRoot, F);
+    }
+    return null;
+  } catch { return null; }
 }
