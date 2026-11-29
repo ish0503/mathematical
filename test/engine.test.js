@@ -11,6 +11,7 @@ import { countRealRoots, univariateSignCells, sturmSequence } from "../public/en
 import { resultantIn, cadProjection } from "../public/engine/cad.js";
 import { cadLiftRationalFiber } from "../public/engine/cad-lift.js";
 import { cadLiftAlgebraicLinearFiber } from "../public/engine/cad-algebraic.js";
+import { cadLinearGraphArrangement } from "../public/engine/cad-linear.js";
 import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots, addAlgebraicRoots, multiplyAlgebraicRoots, inverseAlgebraicRoot } from "../public/engine/algebraic.js";
 
 const one = (src) => {
@@ -174,6 +175,28 @@ test("다변수 CAD projection은 정확한 resultant와 projection tower를 생
   assert.ok(cad.levels[0].polynomials.some((p) => p.sub(x.pow(2).scale(new Q(2n)).sub(Poly.const(1))).isZero()));
   assert.ok(cad.base.every((p) => !p.vars(true).has("x") && !p.vars(true).has("y")));
   assert.throws(() => cadProjection([x.add(y)], ["x"]), /지정된 일반 변수/);
+});
+
+test("2변수 선형 그래프 CAD는 교차점 전체를 분해하고 모든 셀 부호를 검증", () => {
+  const x = Poly.var("x"), y = Poly.var("y");
+  const input = [y.sub(x), y.add(x), y.sub(Poly.const(1))];
+  const cad = cadLinearGraphArrangement(input, "x", "y");
+  assert.equal(cad.baseRoots.length, 3);
+  assert.deepEqual(cad.baseCells.map((c) => c.kind),
+    ["sector", "section", "sector", "section", "sector", "section", "sector"]);
+  assert.deepEqual(cad.baseCells[3].fiber.cells[1].signs, [0, 0, -1]);
+  assert.deepEqual(cad.baseCells[3].fiber.cells[3].signs, [1, 1, 0]);
+  assert.equal(kernelCheck(cad), true);
+
+  const tampered = {
+    ...cad,
+    baseCells: cad.baseCells.map((cell, i) => i === 3
+      ? { ...cell, fiber: { ...cell.fiber, cells: cell.fiber.cells.map((c, j) =>
+          j === 1 ? { ...c, signs: [1, 0, -1] } : c) } }
+      : cell),
+  };
+  assert.equal(kernelCheck(tampered), false);
+  assert.throws(() => cadLinearGraphArrangement([y.pow(2).sub(x)], "x", "y"), /y - g\(x\)|꼴/);
 });
 
 test("CAD algebraic-base linear fiber는 resultant로 정확한 단면과 부호를 구성", () => {
