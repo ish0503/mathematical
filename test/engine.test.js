@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { run } from "../public/engine/interpreter.js";
 import { EXAMPLES } from "../public/examples.js";
 import { Poly } from "../public/engine/poly.js";
+import { Q } from "../public/engine/rational.js";
+import { gramSearch } from "../public/engine/prove.js";
 import { kernelCheck } from "../public/engine/kernel.js";
 import { groebner } from "../public/engine/groebner.js";
 
@@ -121,6 +123,22 @@ test("기본 제곱 차이도 커널 증명서로 검증", () => {
 
 test("Gröbner 탐색은 사용자 지정 S-쌍 예산을 지킴", () => {
   assert.throws(() => groebner([Poly.var("x"), Poly.var("y")], { maxPairs: 0 }), /복잡/);
+});
+
+test("일반 Gram 행렬 SOS는 정확한 PSD 분해로 커널 검증", () => {
+  const a = Poly.var("a");
+  const b = Poly.var("b");
+  const a2 = a.mul(a);
+  const b2 = b.mul(b);
+  const target = a2.add(b2).sub(a.mul(b).scale(new Q(2n)));
+  const cert = gramSearch(target);
+  assert.ok(cert);
+  assert.equal(cert.type, "gram");
+  assert.equal(kernelCheck(cert), true);
+  assert.equal(one("자동증명 a^2+b^2 > 2*a*b").status, "err");
+  const corrupted = { ...cert, gram: cert.gram.map((row) => row.slice()) };
+  corrupted.gram[0][0] = corrupted.gram[0][0].add(Q.ONE);
+  assert.equal(kernelCheck(corrupted), false);
 });
 
 test("커널은 잘못된 영 다항식 증명서를 거부", () => {
