@@ -5,6 +5,7 @@ import { toAlg, evalNum, makeScope, derivRF } from "./algebra.js";
 import { toHtml, toText, rfHtml, rfText, rfToAst, fmtNum } from "./printer.js";
 import { factorPoly, factorAst, solveEquations, rootHtml, solveUni } from "./solve.js";
 import { toCoeffArray, isAtom, RF, atoms } from "./poly.js";
+import { antiderivative, definite, simpson, limit } from "./integrate.js";
 const atomInfo = (v) => atoms.get(v);
 import {
   checkEqual,
@@ -30,6 +31,8 @@ const KEYWORDS = [
   ["factor", ["인수분해", "factor"]],
   ["solve", ["풀기", "풀어", "solve"]],
   ["diff", ["미분", "diff", "derivative"]],
+  ["integral", ["적분", "integral", "integrate", "∫"]],
+  ["limit", ["극한", "lim", "limit"]],
   ["check", ["확인", "check", "참거짓"]],
   ["autoprove", ["자동증명", "증명해", "prove"]],
   ["theorem", ["정리", "theorem", "lemma", "명제", "보조정리"]],
@@ -124,6 +127,12 @@ export function run(source) {
           break;
         case "diff":
           out.push(doDiff(lineNo, rest, scope, P));
+          break;
+        case "integral":
+          out.push(doIntegral(lineNo, rest, scope, P));
+          break;
+        case "limit":
+          out.push(doLimit(lineNo, rest, scope, P));
           break;
         case "check":
           out.push(doCheck(lineNo, rest, scope, P));
@@ -435,6 +444,134 @@ function doDiff(line, rest, scope, P) {
   r.text = rfText(d);
   if (f.isPoly() && [...f.num.vars(true)].every((w) => !isAtom(w))) r.body.push("다항식 미분: (x<sup>n</sup>)′ = n·x<sup>n−1</sup> 을 각 항에 적용했어요.");
   else r.body.push("곱·몫·합성함수의 미분법을 적용하고 정리했어요.");
+  return r;
+}
+
+// ---------- 적분 ----------
+function pickVarOf(f, v) {
+  if (v) return v;
+  const vars = [...f.vars()].filter((w) => w !== "π" && w !== "e");
+  return vars.includes("x") ? "x" : vars.sort()[0] || "x";
+}
+
+function doIntegral(line, rest, scope, P) {
+  let v = null;
+  const hm = /^([A-Za-zͰ-Ͽ])\s*(?:에\s*대해|:)\s*(.+)$/s.exec(rest);
+  if (hm) {
+    v = hm[1];
+    rest = hm[2];
+  }
+  let bounds = null;
+  const fm = /^(.+?)\s*부터\s*(.+?)\s*까지\s*(.+)$/s.exec(rest);
+  if (fm) {
+    bounds = [fm[1], fm[2]];
+    rest = fm[3];
+  } else {
+    const parts = splitTopLevel(rest);
+    if (parts.length === 3) {
+      bounds = [parts[1], parts[2]];
+      rest = parts[0];
+    } else if (parts.length !== 1) throw new MathError("적분은 '적분 식' 또는 '적분 식, 아래끝, 위끝' 으로 써 주세요.", "예: 적분 x^2, 0, 1");
+  }
+  const dm = /\s*d([A-Za-zͰ-Ͽ])\s*$/.exec(rest);
+  if (dm && rest.length > dm[0].length) {
+    v = v || dm[1];
+    rest = rest.slice(0, dm.index);
+  }
+  const ast = P(rest);
+  const f = toAlg(ast, scope);
+  v = pickVarOf(f, v);
+  const dv = `d${Vh(v)}`;
+  if (!bounds) {
+    const { F, how, steps } = antiderivative(f, v);
+    const r = result(line, "integral", "ok", `∫ ${toHtml(ast)} ${dv} = ${rfHtml(F)} + C`);
+    r.text = rfText(F);
+    r.body.push(...steps);
+    r.body.push(how === "numeric" ? "✓ 다시 미분하면 원래 식이 돼요 (수치로 확인)" : "✓ 다시 미분하면 원래 식이 돼요 (커널 확인)");
+    r.trust = how === "numeric" ? "numeric" : "kernel";
+    return r;
+  }
+  const aAst = P(bounds[0]);
+  const bAst = P(bounds[1]);
+  const a = toAlg(aAst, scope);
+  const b = toAlg(bAst, scope);
+  if (dep_(a, v) || dep_(b, v) || a.vars().size - (a.vars().has("π") ? 1 : 0) - (a.vars().has("e") ? 1 : 0) > 0)
+    if ([...a.vars(), ...b.vars()].some((w) => w !== "π" && w !== "e")) throw new MathError("적분 구간은 숫자로 써 주세요.");
+  const { F, how, steps, value, Fa, Fb } = definite(f, v, a, b, scope);
+  const num = simpson(f, v, a.evalNum({}), b.evalNum({}));
+  const val = value.evalNum({});
+  const r = result(line, "integral", "ok", `∫<sub>${toHtml(aAst)}</sub><sup>${toHtml(bAst)}</sup> ${toHtml(ast)} ${dv} = ${rfHtml(value)}`);
+  if (!value.isConst()) r.title += ` <span class="approx">≈ ${fmtNum(val)}</span>`;
+  r.text = rfText(value);
+  r.body.push(`원시함수 F(${Vh(v)}) = ${rfHtml(F)}`);
+  r.body.push(...steps);
+  r.body.push(`F(${toHtml(bAst)}) − F(${toHtml(aAst)}) = ${rfHtml(Fb)} − (${rfHtml(Fa)}) = ${rfHtml(value)}`);
+  const close = Math.abs(num - val) <= 1e-6 * Math.max(1, Math.abs(val));
+  r.body.push(close ? `✓ 수치 적분(심프슨)으로도 ≈ ${fmtNum(num)}` : `⚠ 수치 적분 값 ≈ ${fmtNum(num)} 과 달라요.`);
+  if (!close) r.status = "warn";
+  r.trust = how === "numeric" ? "numeric" : "kernel";
+  return r;
+}
+const dep_ = (rf, v) => rf.vars().has(v);
+
+// ---------- 극한 ----------
+function doLimit(line, rest, scope, P) {
+  const m = /^([A-Za-zͰ-Ͽ])\s*(?:→|->)\s*(-?∞|[+-]?(?:무한|inf(?:inity)?|oo)|[^\s:,]+?)\s*(\+|-|⁺|⁻)?\s*[:,]?\s+(.+)$/s.exec(rest);
+  if (!m) throw new MathError("극한은 '극한 x→0: 식' 처럼 써 주세요.", "예: 극한 x→0: sin(x)/x, 극한 x→∞: (2x+1)/(x-3), 극한 x→0+: 1/x");
+  const v = m[1];
+  let aStr = m[2];
+  const side = m[3] === "+" || m[3] === "⁺" ? 1 : m[3] === "-" || m[3] === "⁻" ? -1 : 0;
+  const ast = P(m[4]);
+  let core = ast;
+  while (core.type === "paren") core = core.arg;
+  let f;
+  let viaExp = false;
+  try {
+    f = toAlg(ast, { ...scope, conds: new Map() });
+  } catch (e) {
+    // f^g (밑과 지수 모두 문자) -> e^(g·ln f) 로 바꿔서
+    if (!(core.type === "bin" && core.op === "^")) throw e;
+    f = toAlg({ type: "bin", op: "*", left: core.right, right: { type: "call", name: "ln", args: [core.left] } }, { ...scope, conds: new Map() });
+    viaExp = true;
+  }
+  let a;
+  let aHtml;
+  if (/^[+]?(∞|무한|inf(inity)?|oo)$/.test(aStr)) {
+    a = "+∞";
+    aHtml = "∞";
+  } else if (/^-(∞|무한|inf(inity)?|oo)$/.test(aStr)) {
+    a = "-∞";
+    aHtml = "−∞";
+  } else {
+    const aAst = P(aStr);
+    a = toAlg(aAst, scope);
+    aHtml = toHtml(aAst);
+  }
+  const sideTxt = side > 0 ? "<sup>+</sup>" : side < 0 ? "<sup>−</sup>" : "";
+  const res = limit(f, v, a, side, scope);
+  if (viaExp) {
+    res.steps.unshift(`${toHtml(core)} = e<sup>${toHtml(core.right)}·ln(${toHtml(core.left)})</sup> 로 바꿔서, 지수의 극한부터 구해요.`);
+    if (res.value) {
+      res.steps.push(`지수의 극한이 ${rfHtml(res.value)} 이므로`);
+      res.value = toAlg({ type: "call", name: "exp", args: [rfToAst(res.value)] }, makeScope());
+    } else if (res.inf) {
+      if (res.inf < 0) res.value = RF.const(0);
+    } else if (res.approx !== undefined) res.approx = Math.exp(res.approx);
+  }
+  const head = `lim<sub>${Vh(v)}→${aHtml}${sideTxt}</sub> ${toHtml(ast)}`;
+  let title;
+  if (res.value) {
+    title = `${head} = ${rfHtml(res.value)}`;
+    const nv = res.value.evalNum({});
+    if (!res.value.isConst() && isFinite(nv)) title += ` <span class="approx">≈ ${fmtNum(nv)}</span>`;
+  } else if (res.inf) title = `${head} = ${res.inf > 0 ? "∞" : "−∞"}`;
+  else if (res.diverge) title = `${head} — 극한이 없어요 (왼쪽·오른쪽 극한이 달라요)`;
+  else title = `${head} ≈ ${fmtNum(res.approx)}`;
+  const r = result(line, "limit", res.how === "numeric" || res.approx !== undefined ? "warn" : "ok", title);
+  r.body.push(...res.steps);
+  if (res.diverge && res.left !== undefined) r.body.push(`왼쪽에서는 ${res.left > 0 ? "∞" : "−∞"}, 오른쪽에서는 ${res.right > 0 ? "∞" : "−∞"} 로 가요.`);
+  r.trust = res.how === "numeric" ? "numeric" : "kernel";
+  if (res.value) r.text = rfText(res.value);
   return r;
 }
 

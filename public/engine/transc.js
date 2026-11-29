@@ -189,7 +189,27 @@ export function lnRF(x, factorPoly, addCond) {
   return out;
 }
 
-function lnAtom(P, absolute = false) {
+/** ln|x| : 인수마다 ln|인수| 원자로 */
+export function lnAbsRF(x, factorPoly) {
+  if (x.isConst()) return lnRF(RF.const(x.constValue().abs()), factorPoly, () => {});
+  let out = RF.const(0);
+  for (const [P, sign] of [
+    [x.num, 1],
+    [x.den, -1],
+  ]) {
+    if (P.isConst()) {
+      out = out.add(lnRF(RF.const(P.constValue().abs()), factorPoly, () => {}).mul(RF.const(sign)));
+      continue;
+    }
+    const fz = factorPoly(P);
+    for (const f of fz.factors) out = out.add(lnAtom(f.poly, true).mul(RF.const(f.mult * sign)));
+    const c = fz.content.abs();
+    if (!c.isOne()) out = out.add(lnRF(RF.const(c), factorPoly, () => {}).mul(RF.const(sign)));
+  }
+  return out;
+}
+
+export function lnAtom(P, absolute = false) {
   if (P.terms.size === 1 && P.sortedTerms()[0].c.isOne() && P.sortedTerms()[0].m.length === 1 && P.sortedTerms()[0].m[0][0] === "e") {
     return RF.const(P.sortedTerms()[0].m[0][1]);
   }

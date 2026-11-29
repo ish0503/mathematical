@@ -4,7 +4,7 @@ import { Q, MathError, bgcd } from "./rational.js";
 import { Poly, RF, atoms, isAtom, makeAtom, rootRF, rootConst, NUMERIC_FNS } from "./poly.js";
 import { BUILTIN_FUNCS } from "./parser.js";
 import { toText, polyToAst, rfText } from "./printer.js";
-import { sinCos, expRF, lnRF, setLabeler } from "./transc.js";
+import { sinCos, expRF, lnRF, lnAbsRF, setLabeler } from "./transc.js";
 import { factorPoly } from "./solve.js";
 
 setLabeler((rf) => rfText(rf));
@@ -251,6 +251,15 @@ function callAlg(n, scope) {
       return expRF("e", args[0]);
     case "ln":
       need(1);
+      {
+        const a0 = args[0];
+        const t = a0.isPoly() && a0.num.terms.size === 1 ? a0.num.sortedTerms()[0] : null;
+        if (t && t.c.isOne() && t.m.length === 1 && t.m[0][1] === 1 && atoms.get(t.m[0][0])?.fn === "abs") {
+          const inner = atoms.get(t.m[0][0]).arg;
+          addCond(scope, inner, "≠");
+          return lnAbsRF(inner, factorPoly);
+        }
+      }
       return lnRF(args[0], factorPoly, (rf, op) => addCond(scope, rf, op));
     case "log":
     case "log2": {
