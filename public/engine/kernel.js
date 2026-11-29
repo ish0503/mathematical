@@ -6,6 +6,7 @@ import { verifySturmCertificate } from "./real.js";
 import { cadProjection } from "./cad.js";
 import { verifyCadRationalFiberCertificate } from "./cad-lift.js";
 import { verifyCadAlgebraicLinearFiberCertificate } from "./cad-algebraic.js";
+import { verifyCadLinearGraphArrangement } from "./cad-linear.js";
 import { verifyAlgebraicRoot, signAtAlgebraicRoot, verifyAlgebraicOperation } from "./algebraic.js";
 
 const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
@@ -25,6 +26,8 @@ export function kernelCheck(cert) {
         return verifyCadRationalFiberCertificate(cert);
       case "cad-algebraic-linear-fiber":
         return verifyCadAlgebraicLinearFiberCertificate(cert);
+      case "cad-linear-graph-arrangement":
+        return verifyCadLinearGraphArrangement(cert);
       case "cad-projection": {
         const expected = cadProjection(cert.input, cert.variableOrder, cert.options || {});
         if (!cert.projection || expected.levels.length !== cert.projection.levels?.length) return false;
