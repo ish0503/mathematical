@@ -9,6 +9,7 @@ import { kernelCheck } from "../public/engine/kernel.js";
 import { groebner } from "../public/engine/groebner.js";
 import { countRealRoots, univariateSignCells, sturmSequence } from "../public/engine/real.js";
 import { resultantIn, cadProjection } from "../public/engine/cad.js";
+import { algebraicRoot, signAtAlgebraicRoot, compareAlgebraicRoots } from "../public/engine/algebraic.js";
 
 const one = (src) => {
   const rs = run(src);
@@ -189,6 +190,24 @@ test("Sturm 수열로 실근 개수와 부호 불변 셀을 정확히 분해", (
   assert.equal(countRealRoots(repeated, "x"), 2);
   assert.equal(univariateSignCells(repeated, "x").roots.length, 2);
   assert.throws(() => sturmSequence(x.add(Poly.var("y")), "x"), /한 변수/);
+});
+
+test("대수적 실수는 유리수 격리 구간으로 표현하고 부호·대소를 정확히 판정", () => {
+  const x = Poly.var("x");
+  const sqrt2Poly = x.pow(2).sub(Poly.const(2));
+  const sqrt3Poly = x.pow(2).sub(Poly.const(3));
+  const sqrt2 = algebraicRoot(sqrt2Poly, "x", new Q(1n), new Q(2n));
+  const sqrt3 = algebraicRoot(sqrt3Poly, "x", new Q(1n), new Q(2n));
+  assert.equal(signAtAlgebraicRoot(sqrt2, x.sub(Poly.const(1))), 1);
+  assert.equal(signAtAlgebraicRoot(sqrt2, Poly.const(2).sub(x.pow(2))), 0);
+  assert.equal(signAtAlgebraicRoot(sqrt2, Poly.const(1).sub(x)), -1);
+  assert.equal(compareAlgebraicRoots(sqrt2, sqrt3), -1);
+  assert.equal(compareAlgebraicRoots(sqrt2, sqrt2), 0);
+
+  assert.equal(kernelCheck({ type: "algebraic-root", root: sqrt2 }), true);
+  assert.equal(kernelCheck({ type: "algebraic-sign", root: sqrt2, target: x.sub(Poly.const(1)), sign: 1 }), true);
+  assert.equal(kernelCheck({ type: "algebraic-sign", root: sqrt2, target: x.sub(Poly.const(1)), sign: -1 }), false);
+  assert.equal(kernelCheck({ type: "algebraic-root", root: { ...sqrt2, lo: new Q(2n), hi: new Q(3n) } }), false);
 });
 
 test("Sturm 부호 분해 증명서는 커널이 독립 재계산하고 변조를 거부", () => {

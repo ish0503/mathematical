@@ -4,6 +4,7 @@
 import { Poly } from "./poly.js";
 import { verifySturmCertificate } from "./real.js";
 import { cadProjection } from "./cad.js";
+import { verifyAlgebraicRoot, signAtAlgebraicRoot } from "./algebraic.js";
 
 const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
 
@@ -28,6 +29,11 @@ export function kernelCheck(cert) {
           sameSet(level.polynomials, cert.projection.levels[i].polynomials)) &&
           sameSet(expected.base, cert.projection.base);
       }
+      case "algebraic-root":
+        return verifyAlgebraicRoot(cert.root);
+      case "algebraic-sign":
+        return verifyAlgebraicRoot(cert.root) &&
+          signAtAlgebraicRoot(cert.root, cert.target) === cert.sign;
       case "sturm":
         return verifySturmCertificate(cert.poly, cert.variable, cert.decomposition);
       case "zero":
