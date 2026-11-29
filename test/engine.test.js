@@ -135,6 +135,7 @@ test("일반 Gram 행렬 SOS는 정확한 PSD 분해로 커널 검증", () => {
   assert.ok(cert);
   assert.equal(cert.type, "gram");
   assert.equal(kernelCheck(cert), true);
+  assert.equal(one("자동증명 a^2+b^2 > 2*a*b").status, "err");
   const corrupted = { ...cert, gram: cert.gram.map((row) => row.slice()) };
   corrupted.gram[0][0] = corrupted.gram[0][0].add(Q.ONE);
   assert.equal(kernelCheck(corrupted), false);
