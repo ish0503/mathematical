@@ -2,6 +2,7 @@
 // 증명을 찾는 쪽(탐색기)이 아무리 복잡해도, 여기서 통과한 증명만 '커널 검증'으로 표시합니다.
 // 믿어야 하는 것은 이 파일과 유리수·다항식 산술(rational.js, poly.js)뿐이에요.
 import { Poly } from "./poly.js";
+import { verifySturmCertificate } from "./real.js";
 
 const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
 
@@ -16,6 +17,8 @@ const prod = (ps) => ps.reduce((a, b) => a.mul(b), Poly.const(1));
 export function kernelCheck(cert) {
   try {
     switch (cert.type) {
+      case "sturm":
+        return verifySturmCertificate(cert.poly, cert.variable, cert.decomposition);
       case "zero":
         return cert.poly.isZero();
       case "ideal": {
