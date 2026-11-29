@@ -100,7 +100,8 @@ export class AlgebraicField {
     if (this.sign(a) === 0) throw new MathError("0인 대수적 계수는 역수가 없어요.");
     // Remove irrelevant conjugate factors, including repeated copies, until
     // the modulus is coprime to a at the selected real embedding.
-    for (let i = 0; i <= this.modulus.length; i++) {
+    const maxFactorRemovals = this.modulus.length;
+    for (let i = 0; i < maxFactorRemovals; i++) {
       const g = extendedGcd(this.modulus, a).gcd;
       if (g.length <= 1) break;
       const rootOfGcd = this.sign(g);
@@ -109,7 +110,6 @@ export class AlgebraicField {
       if (quotient.r.length || quotient.q.length >= this.modulus.length)
         throw new MathError("대수적 계수체의 모듈러 축약에 실패했어요.");
       this.modulus = quotient.q;
-      if (i === this.modulus.length) throw new MathError("대수적 계수체의 공액 인수를 제거하지 못했어요.");
     }
     const eg = extendedGcd(a, this.modulus);
     if (eg.gcd.length !== 1 || !eg.gcd[0].isOne())
