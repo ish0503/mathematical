@@ -172,35 +172,44 @@ export function verifyCad2DCertificate(cert) {
 
 /** Prove a polynomial sign condition by checking every sign-invariant 2D CAD cell. */
 export function cadProve2DNonnegative(target, strict, H, options = {}) {
-  try {
-    const eqs = H?.eqs || [];
-    const ineqs = H?.ineqs || [];
-    const all = [...eqs, ...ineqs.map((h) => h.poly), target];
-    const vars = [...new Set(all.flatMap((p) => [...p.vars(true)]))].filter((v) => !isAtom(v)).sort();
-    if (vars.length !== 2 || all.some((p) => [...p.vars(true)].some(isAtom))) return null;
-    const arrangement = cadDecompose2D(all, vars[0], vars[1], options);
-    for (let bi = 0; bi < arrangement.baseCells.length; bi++) {
-      const baseCell = arrangement.baseCells[bi];
-      for (let fi = 0; fi < baseCell.fiber.cells.length; fi++) {
-        const signs = baseCell.fiber.cells[fi].signs;
-        if (signs.slice(0, eqs.length).some((s) => s !== 0)) continue;
-        const assumptionSigns = signs.slice(eqs.length, eqs.length + ineqs.length);
-        if (assumptionSigns.some((s, i) => ineqs[i].strict ? s <= 0 : s < 0)) continue;
-        const targetSign = signs[signs.length - 1];
-        if (strict ? targetSign <= 0 : targetSign < 0)
-          return { proved: false, violatingCell: { baseIndex: bi, fiberIndex: fi, signs } };
+  const eqs = H?.eqs || [];
+  const ineqs = H?.ineqs || [];
+  const all = [...eqs, ...ineqs.map((h) => h.poly), target];
+  const vars = [...new Set(all.flatMap((p) => [...p.vars(true)]))].filter((v) => !isAtom(v)).sort();
+  if (vars.length !== 2 || all.some((p) => [...p.vars(true)].some(isAtom))) return null;
+
+  // Try both projection orientations. A high degree in the lift variable can
+  // exceed the Sylvester-matrix budget even when the opposite orientation fits.
+  const orientations = [[vars[0], vars[1]], [vars[1], vars[0]]];
+  for (const [baseVariable, liftVariable] of orientations) {
+    try {
+      const arrangement = cadDecompose2D(all, baseVariable, liftVariable, options);
+      for (let bi = 0; bi < arrangement.baseCells.length; bi++) {
+        const baseCell = arrangement.baseCells[bi];
+        for (let fi = 0; fi < baseCell.fiber.cells.length; fi++) {
+          const signs = baseCell.fiber.cells[fi].signs;
+          if (signs.slice(0, eqs.length).some((s) => s !== 0)) continue;
+          const assumptionSigns = signs.slice(eqs.length, eqs.length + ineqs.length);
+          if (assumptionSigns.some((s, i) => ineqs[i].strict ? s <= 0 : s < 0)) continue;
+          const targetSign = signs[signs.length - 1];
+          if (strict ? targetSign <= 0 : targetSign < 0)
+            return { proved: false, violatingCell: { baseIndex: bi, fiberIndex: fi, signs } };
+        }
       }
+      return {
+        proved: true,
+        certificate: {
+          type: "cad-2d-nonnegative", target, strict,
+          eqs: eqs.slice(),
+          ineqs: ineqs.map((h) => ({ poly: h.poly, strict: !!h.strict })),
+          arrangement,
+        },
+      };
+    } catch {
+      // Retry with the other variable as the lift variable.
     }
-    return {
-      proved: true,
-      certificate: {
-        type: "cad-2d-nonnegative", target, strict,
-        eqs: eqs.slice(),
-        ineqs: ineqs.map((h) => ({ poly: h.poly, strict: !!h.strict })),
-        arrangement,
-      },
-    };
-  } catch { return null; }
+  }
+  return null;
 }
 
 /** Kernel verifier reconstructs the CAD and rechecks the implication on all cells. */
