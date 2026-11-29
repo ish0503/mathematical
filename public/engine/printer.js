@@ -1,6 +1,10 @@
 // 식을 사람이 읽기 좋은 글자(text)나 화면용 HTML 로 바꿉니다.
 import { Q } from "./rational.js";
-import { atoms, isAtom } from "./poly.js";
+import { atoms, isAtom, RF } from "./poly.js";
+
+const RFk = function (k) {
+  return RF.const(k);
+};
 
 const P = { rel: 0, sum: 1, neg: 2, mul: 3, pow: 4, post: 5, atom: 6 };
 
@@ -22,9 +26,31 @@ export function rfToAst(rf) {
   return { type: "bin", op: "/", left: numAst, right: polyToAst(rf.den) };
 }
 
+function rootNode(n, argAst) {
+  if (n === 2) return { type: "call", name: "sqrt", args: [argAst] };
+  return { type: "call", name: "root", args: [argAst, { type: "num", value: new Q(BigInt(n)) }] };
+}
+
 function varNode(v) {
   if (isAtom(v)) {
     const at = atoms.get(v);
+    switch (at.fn) {
+      case "root":
+        return rootNode(at.n, rfToAst(at.arg));
+      case "exp":
+        return {
+          type: "bin",
+          op: "^",
+          left: at.base === "e" ? { type: "var", name: "e" } : { type: "num", value: new Q(BigInt(at.base)) },
+          right: rfToAst(at.arg),
+        };
+      case "lnabs":
+        return { type: "call", name: "ln", args: [{ type: "call", name: "abs", args: [rfToAst(at.arg)] }] };
+      case "sum":
+        return { type: "call", name: "합", args: [at.fAst, { type: "var", name: at.k }, rfToAst(at.a), rfToAst(at.b)] };
+      case "pow":
+        return { type: "var", name: at.label };
+    }
     return { type: "call", name: at.fn, args: [rfToAst(at.arg)] };
   }
   return { type: "var", name: v };
@@ -38,15 +64,35 @@ export function polyToAst(p) {
     const neg = c.sign() < 0;
     const a = c.abs();
     // 변수를 앞에, 원자(√2 등)를 뒤에
-    const rank = (v) => (isAtom(v) ? 2 : v === "π" || v === "e" ? 0 : 1);
-    const fs = [...m].sort((x, y) => rank(x[0]) - rank(y[0]));
+    const rank = (v) => (isAtom(v) ? (atoms.get(v).fn === "root" ? 3 : 2) : v === "π" || v === "e" ? 0 : 1);
+    // 숫자의 거듭제곱근은 하나로 합쳐 보여줌: √2·√3 -> √6
+    const constRoots = new Map();
+    const others = [];
+    for (const [v, e] of m) {
+      const at = isAtom(v) ? atoms.get(v) : null;
+      if (at && at.fn === "root" && at.arg.isConst()) {
+        const cur = constRoots.get(at.n) || Q.ONE;
+        constRoots.set(at.n, cur.mul(at.arg.constValue().pow(e)));
+      } else others.push([v, e]);
+    }
+    const fs = others.sort((x, y) => rank(x[0]) - rank(y[0]));
     const numer = new Q(a.n);
-    let node = numer.isOne() && fs.length ? null : { type: "num", value: fs.length ? numer : a };
+    const hasFactors = fs.length || constRoots.size;
+    let node = numer.isOne() && hasFactors ? null : { type: "num", value: hasFactors ? numer : a };
     for (const [v, e] of fs) {
-      const f = e === 1 ? varNode(v) : { type: "bin", op: "^", left: varNode(v), right: { type: "num", value: new Q(e) } };
+      const at = isAtom(v) ? atoms.get(v) : null;
+      let f;
+      if (at && at.fn === "exp" && e !== 1) {
+        // (e^x)^2 -> e^(2x)
+        f = { ...varNode(v), right: rfToAst(at.arg.mul(RFk(e))) };
+      } else f = e === 1 ? varNode(v) : { type: "bin", op: "^", left: varNode(v), right: { type: "num", value: new Q(e) } };
       node = node ? { type: "bin", op: "*", left: node, right: f } : f;
     }
-    if (fs.length && a.d !== 1n) node = { type: "bin", op: "/", left: node, right: { type: "num", value: new Q(a.d) } };
+    for (const [k, q] of [...constRoots.entries()].sort((x, y) => x[0] - y[0])) {
+      const f = rootNode(k, { type: "num", value: q });
+      node = node ? { type: "bin", op: "*", left: node, right: f } : f;
+    }
+    if (hasFactors && a.d !== 1n) node = { type: "bin", op: "/", left: node, right: { type: "num", value: new Q(a.d) } };
     if (!out) out = neg ? { type: "neg", arg: node } : node;
     else out = { type: "bin", op: neg ? "-" : "+", left: out, right: node };
   }
@@ -174,6 +220,12 @@ function render(n, html) {
         return "√" + wrap(a, P.atom);
       }
       if (n.name === "abs" || n.name === "절댓값") return `|${render(n.args[0], html)}|`;
+      if (n.name === "root" && n.args.length === 2 && n.args[1].type === "num" && [3n, 4n].includes(n.args[1].value.n)) {
+        const sym = n.args[1].value.n === 3n ? "∛" : "∜";
+        const a = n.args[0];
+        if (html) return `<span class="sqrt">${sym}<span class="radicand">${render(a, html)}</span></span>`;
+        return sym + wrap(a, P.atom);
+      }
       const name = html ? `<span class="fn">${esc(n.name)}</span>` : n.name;
       return `${name}(${n.args.map((a) => render(a, html)).join(", ")})`;
     }

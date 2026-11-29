@@ -1,6 +1,6 @@
 // 다항식(Poly)과 분수식(RF = 다항식/다항식).
 // 모든 식을 하나의 "표준형"으로 바꾸기 때문에, 두 식이 같은지 기계적으로 확인할 수 있습니다.
-import { Q, MathError, isqrtExact } from "./rational.js";
+import { Q, MathError } from "./rational.js";
 
 const SEP = "\u0000";
 
@@ -13,9 +13,12 @@ export function isAtom(name) {
   return name.startsWith(ATOM_PREFIX);
 }
 
-export function makeAtom(fn, arg, label) {
-  const name = ATOM_PREFIX + fn + "(" + label + ")";
-  if (!atoms.has(name)) atoms.set(name, { fn, arg, label });
+/**
+ * extra: { n (거듭제곱근 차수), partner (sin↔cos 짝), eval (숫자 계산 함수), base, ... }
+ */
+export function makeAtom(fn, arg, label, extra = {}) {
+  const name = ATOM_PREFIX + fn + (extra.n ? extra.n : "") + "(" + label + ")";
+  if (!atoms.has(name)) atoms.set(name, { fn, arg, label, ...extra });
   return name;
 }
 
@@ -138,11 +141,18 @@ export class Poly {
     }
     return r;
   }
-  /** √a·√a = a 처럼 제곱근 원자의 지수를 줄입니다. */
+  /** √a·√a = a, sin²u = 1 − cos²u 처럼 원자의 지수를 줄입니다. */
   _reduceAtoms() {
+    const needs = (v, e) => {
+      const at = atoms.get(v);
+      if (!at) return false;
+      if (at.fn === "root") return e >= at.n;
+      if (at.fn === "sin") return e >= 2;
+      return false;
+    };
     let changed = false;
     for (const { m } of this.terms.values()) {
-      if (m.some(([v, e]) => e >= 2 && atoms.get(v)?.fn === "sqrt")) {
+      if (m.some(([v, e]) => needs(v, e))) {
         changed = true;
         break;
       }
@@ -153,11 +163,19 @@ export class Poly {
       let factor = Poly.const(c);
       const rest = [];
       for (const [v, e] of m) {
+        if (!needs(v, e)) {
+          rest.push([v, e]);
+          continue;
+        }
         const at = atoms.get(v);
-        if (at?.fn === "sqrt" && e >= 2) {
-          factor = factor.mul(at.arg.num.pow(Math.floor(e / 2)));
+        if (at.fn === "root") {
+          factor = factor.mul(at.arg.num.pow(Math.floor(e / at.n)));
+          if (e % at.n) rest.push([v, e % at.n]);
+        } else {
+          const one = Poly.const(1).sub(Poly.var(at.partner).pow(2));
+          factor = factor.mul(one.pow(Math.floor(e / 2)));
           if (e % 2) rest.push([v, 1]);
-        } else rest.push([v, e]);
+        }
       }
       out = out.add(factor.mul(Poly.fromTerms([{ m: rest, c: Q.ONE }])));
     }
@@ -246,7 +264,9 @@ export class Poly {
 function numValue(v, values) {
   if (isAtom(v)) {
     const at = atoms.get(v);
+    if (at.eval) return at.eval(values);
     const x = at.arg.evalNum(values);
+    if (at.fn === "root") return x < 0 && at.n % 2 ? -Math.pow(-x, 1 / at.n) : Math.pow(x, 1 / at.n);
     const f = NUMERIC_FNS[at.fn];
     if (!f) return NaN;
     return f(x);
@@ -471,49 +491,67 @@ export class RF {
   }
 }
 
-// ---------- 제곱근 ----------
-function squarePart(n) {
-  // n = s^2 * t 로 나눔 (작은 소수로만 시도)
-  let s = 1n;
-  let t = n;
-  for (let p = 2n; p * p <= t && p < 100000n; p++) {
-    while (t % (p * p) === 0n) {
-      t /= p * p;
-      s *= p;
+// ---------- 거듭제곱근 ----------
+function smallPrimeFactors(N) {
+  // N 을 [[소수, 지수]...] 와 못 나눈 나머지로 (10^6 까지 시도)
+  const out = [];
+  let r = N;
+  for (let p = 2n; p * p <= r && p < 1000000n; p += p === 2n ? 1n : 2n) {
+    let e = 0;
+    while (r % p === 0n) {
+      r /= p;
+      e++;
     }
+    if (e) out.push([p, e]);
   }
-  const r = isqrtExact(t);
-  if (r !== null) return [s * r, 1n];
-  return [s, t];
+  return [out, r];
 }
 
-/** √x (x 는 RF). labelOf 는 Poly -> 보기용 문자열 */
-export function sqrtRF(x, labelOf) {
-  if (x.isConst()) {
-    const c = x.constValue();
-    if (c.sign() < 0) throw new MathError("실수 범위에서 음수의 제곱근은 없어요.", "예: √(-4) 는 실수가 아니에요.");
-    if (c.isZero()) return RF.const(0);
-    // √(n/d) = √(n·d)/d
-    const [s, t] = squarePart(c.n * c.d);
-    const coef = new Q(s, c.d);
-    if (t === 1n) return RF.const(coef);
-    const inner = RF.const(new Q(t));
-    return new RF(Poly.var(makeAtom("sqrt", inner, t.toString()))).mul(RF.const(coef));
+function rootAtom(n, radicandPoly, labelOfPoly) {
+  return makeAtom("root", new RF(radicandPoly), labelOfPoly(radicandPoly), { n });
+}
+
+/** 유리수 q 의 n 제곱근 (RF). √12 = 2√3, √6 = √2·√3 처럼 소수마다 원자를 만들어 표준형이 하나가 되게. */
+export function rootConst(n, q, labelOfPoly) {
+  if (q.isZero()) return RF.const(0);
+  let sign = 1n;
+  if (q.sign() < 0) {
+    if (n % 2 === 0) throw new MathError("실수 범위에서 음수의 짝수 제곱근은 없어요.", "예: √(-4) 는 실수가 아니에요.");
+    sign = -1n;
+    q = q.neg();
   }
-  // √(p/q) = √(p·q)/q
-  let P = x.num.mul(x.den);
-  // 상수 인수 중 제곱인 부분 꺼내기
+  // q = a/b -> ⁿ√(a·b^(n-1)) / b
+  const N = q.n * q.d ** BigInt(n - 1);
+  const [pf, rest] = smallPrimeFactors(N);
+  let outer = new Q(sign, q.d);
+  let out = RF.const(1);
+  for (const [p, e] of pf) {
+    outer = outer.mul(new Q(p ** BigInt(Math.floor(e / n))));
+    if (e % n) out = out.mul(new RF(Poly.var(rootAtom(n, Poly.const(new Q(p)), labelOfPoly))).pow(e % n));
+  }
+  if (rest > 1n) {
+    // 큰 소수 인수는 통째로
+    out = out.mul(new RF(Poly.var(rootAtom(n, Poly.const(new Q(rest)), labelOfPoly))));
+  }
+  return out.mul(RF.const(outer));
+}
+
+/** ⁿ√x (x 는 RF). 조건(짝수 차수면 x ≥ 0)은 부르는 쪽에서 기록합니다. */
+export function rootRF(n, x, labelOfPoly) {
+  if (x.isConst()) return rootConst(n, x.constValue(), labelOfPoly);
+  // ⁿ√(p/q) = ⁿ√(p·q^(n-1))/q
+  const P = x.num.mul(x.den.pow(n - 1));
   const terms = P.sortedTerms();
-  const lead = terms[0].c;
-  let k = lead.abs();
+  let k = terms[0].c.abs();
   for (const t of terms) k = gcdQ(k, t.c);
+  if (terms[0].c.sign() < 0 && n % 2 === 1) k = k.neg();
   const inner = P.scale(Q.ONE.div(k));
-  const [s, t] = squarePart(k.n * k.d);
-  const outer = new Q(s, k.d);
-  let innerP = inner.scale(new Q(t));
-  // 완전제곱 다항식이면 바로 (x^2+2x+1 -> x+1 은 부호 문제로 하지 않음)
-  const atom = makeAtom("sqrt", new RF(innerP), labelOf(innerP));
-  return new RF(Poly.var(atom)).mul(RF.const(outer)).div(new RF(x.den));
+  const atom = rootAtom(n, inner, labelOfPoly);
+  return new RF(Poly.var(atom)).mul(rootConst(n, k, labelOfPoly)).div(new RF(x.den));
+}
+
+export function sqrtRF(x, labelOfPoly) {
+  return rootRF(2, x, labelOfPoly);
 }
 
 function gcdQ(a, b) {

@@ -1,49 +1,73 @@
 // 증명 도우미: 두 식이 같은지 확인, 자동 증명, 반례 찾기, 부등식 증명.
+// 증명을 찾으면 증명서(certificate)를 만들고, kernel.js 가 다시 계산해서 확인합니다.
 import { Q, MathError } from "./rational.js";
-import { Poly, RF, divExact, isAtom } from "./poly.js";
+import { Poly, RF, isAtom, atoms } from "./poly.js";
 import { toAlg, evalNum } from "./algebra.js";
 import { toHtml, toText, rfHtml, rfToAst, polyToAst, fmtNum } from "./printer.js";
 import { factorPoly, factorAst } from "./solve.js";
 import { BUILTIN_FUNCS } from "./parser.js";
+import { groebner } from "./groebner.js";
+import { kernelCheck } from "./kernel.js";
+import { feasible } from "./lp.js";
 
 // ---------- 가정 ----------
-/** hyps: [{ left: RF, right: RF }] -> 대입 규칙 */
+/**
+ * hyps: [{ left: RF, right: RF, op }]  op ∈ = ≥ > ≤ < ≠
+ * 반환 H = { eqs: [Poly], ineqs: [{ poly, strict }], neqs: [Poly], rules, apply, gb, empty }
+ */
 export function buildHyps(hyps) {
-  const rules = []; // { v, expr: RF }
-  const nonlinear = [];
-  const apply = (rf) => rules.reduce((acc, r) => acc.subst(r.v, r.expr), rf);
+  const eqs = [];
+  const ineqs = [];
+  const neqs = [];
   for (const h of hyps) {
-    const d = apply(h.left.sub(h.right));
-    const N = d.num;
+    const op = h.op || "=";
+    let d = h.left.sub(h.right);
+    if (op === "≤" || op === "<") d = d.neg();
+    // 분모가 있으면 분모²(> 0)를 곱해도 부호가 같음
+    const P = d.den.isConst() ? d.num.scale(Q.ONE.div(d.den.constValue())) : d.num.mul(d.den);
+    if (op === "=") eqs.push(d.num);
+    else if (op === "≠") neqs.push(P);
+    else ineqs.push({ poly: P, strict: op === ">" || op === "<" });
+  }
+  // 보여주기용 대입 규칙 (x = … 꼴)
+  const rules = [];
+  const apply = (rf) => rules.reduce((acc, r) => acc.subst(r.v, r.expr), rf);
+  for (const P0 of eqs) {
+    const N = apply(new RF(P0)).num;
     if (N.isZero()) continue;
-    let rule = null;
-    const vars = [...N.vars(true)].filter((v) => !isAtom(v)).sort();
-    // 한쪽이 변수 하나인 가정(x = ...)을 먼저
-    const lone = h.left.isPoly() && h.left.num.terms.size === 1 && [...h.left.num.vars(true)].length === 1 ? [...h.left.num.vars(true)][0] : null;
-    const order = lone ? [lone, ...vars.filter((v) => v !== lone)] : vars;
-    for (const v of order) {
+    for (const v of [...N.vars(true)].filter((w) => !isAtom(w)).sort()) {
       const cs = N.coeffsIn(v);
       if (cs.length === 2 && cs[1].isConst()) {
-        rule = { v, expr: new RF(cs[0].neg().scale(Q.ONE.div(cs[1].constValue()))) };
+        const rule = { v, expr: new RF(cs[0].neg().scale(Q.ONE.div(cs[1].constValue()))) };
+        for (const r of rules) r.expr = r.expr.subst(rule.v, rule.expr);
+        rules.push(rule);
         break;
       }
     }
-    if (rule) {
-      for (const r of rules) r.expr = r.expr.subst(rule.v, rule.expr);
-      rules.push(rule);
-    } else nonlinear.push(N);
   }
-  // 비선형 가정도 규칙 적용 후의 모양으로
-  return { rules, nonlinear: nonlinear.map((p) => apply(new RF(p)).num), apply, empty: !hyps.length };
+  let gb = null;
+  return {
+    eqs,
+    ineqs,
+    neqs,
+    rules,
+    apply,
+    src: hyps,
+    empty: !hyps.length,
+    get gb() {
+      if (!gb) gb = groebner(eqs);
+      return gb;
+    },
+  };
 }
 
-const NO_HYPS = buildHyps([]);
+export const NO_HYPS = buildHyps([]);
 
 function freeVars(rf) {
   return [...rf.vars()].filter((v) => v !== "π" && v !== "e");
 }
 
-/** 수치 검사: 무작위 값 여러 개에서 같은지 */
+/** 수치 검사: 무작위 값 여러 개에서 같은지 (증명이 아님) */
 function numericallyZero(d) {
   const vars = freeVars(d);
   let tested = 0;
@@ -58,17 +82,65 @@ function numericallyZero(d) {
   return tested >= 3;
 }
 
-/** a = b 인가? 반환 { ok, how: "direct"|"hyp"|"numeric", diff } */
+/** 일차 가정 e = a·v + b (a 는 숫자)로 v 를 차례로 없앰. 나머지가 0 이면 계수들 */
+function linearElim(target, eqs) {
+  let rem = target;
+  const cofs = eqs.map(() => new Poly());
+  for (let round = 0; round < 3; round++) {
+    eqs.forEach((e, i) => {
+      if (rem.isZero()) return;
+      const v = [...e.vars(true)].sort((x, y) => (isAtom(x) - isAtom(y)) || (x < y ? -1 : 1)).find((w) => {
+        const cs = e.coeffsIn(w);
+        return cs.length === 2 && cs[1].isConst();
+      });
+      if (!v) return;
+      const [b, aP] = e.coeffsIn(v);
+      const a = aP.constValue();
+      // rem 을 v 에 대해 e 로 나눔
+      for (let guard = 0; guard < 200; guard++) {
+        const k = rem.degreeIn(v);
+        if (k === 0) break;
+        const lead = rem.coeffsIn(v)[k];
+        const q = lead.mul(Poly.var(v).pow(k - 1)).scale(Q.ONE.div(a));
+        cofs[i] = cofs[i].add(q);
+        rem = rem.sub(q.mul(e));
+      }
+    });
+  }
+  return rem.isZero() ? cofs : null;
+}
+
+/**
+ * a = b 인가? 반환 { ok, how: "direct"|"hyp"|"numeric", cert, diff }
+ * how 가 direct/hyp 이면 커널이 증명서를 확인한 것.
+ */
 export function checkEqual(a, b, H = NO_HYPS) {
   const d = a.sub(b);
-  if (d.isZero()) return { ok: true, how: "direct" };
-  if (!H.empty) {
-    const d2 = H.apply(d);
-    if (d2.isZero()) return { ok: true, how: "hyp" };
-    for (const g of H.nonlinear) if (!g.isZero() && divExact(d2.num, g)) return { ok: true, how: "hyp" };
-    return { ok: false, diff: d2 };
+  if (d.isZero()) {
+    const cert = { type: "zero", poly: d.num };
+    if (kernelCheck(cert)) return { ok: true, how: "direct", cert };
   }
-  if (numericallyZero(d)) return { ok: true, how: "numeric", diff: d };
+  if (H.eqs.length) {
+    // 1) x = … 꼴 가정으로 차례로 나누기 (빠르고 확실)
+    const lin = linearElim(d.num, H.eqs);
+    if (lin) {
+      const cert = { type: "ideal", target: d.num, gens: H.eqs, cofs: lin };
+      if (kernelCheck(cert)) return { ok: true, how: "hyp", cert };
+    }
+    // 2) Gröbner 기저
+    let cofs = null;
+    try {
+      cofs = H.gb.member(d.num);
+    } catch {
+      cofs = null;
+    }
+    if (cofs) {
+      const cert = { type: "ideal", target: d.num, gens: H.gb.gens, cofs };
+      if (kernelCheck(cert)) return { ok: true, how: "hyp", cert };
+    }
+    return { ok: false, diff: H.apply(d) };
+  }
+  if (H.empty && numericallyZero(d)) return { ok: true, how: "numeric", diff: d };
   return { ok: false, diff: d };
 }
 
@@ -202,6 +274,7 @@ export function arithmeticSteps(ast, scope) {
       if (n.type === "num") return n;
       if (n.type === "paren" && isNumLeaf(n.arg)) {
         const v = unparen(n.arg);
+        if (v.type !== "num") return { ...n, arg: red(v) };
         return v.value.sign() < 0 || !v.value.isInt() ? n : v;
       }
       const kids = n.type === "bin" ? [n.left, n.right] : n.type === "neg" || n.type === "paren" ? [n.arg] : n.type === "call" ? n.args : null;
@@ -346,7 +419,125 @@ export function autoProveEq(leftAst, rightAst, scope, hypsInfo = { list: [], H: 
   return { ok: true, how: res.how, chain: compact, code };
 }
 
-// ---------- 자동 증명: 부등식 ----------
+// ---------- 0 이상임을 보이는 증명서 찾기 ----------
+function monomialsUpTo(vars, d) {
+  let out = [[]];
+  for (let k = 1; k <= d; k++) {
+    const next = [];
+    const rec = (start, cur, left) => {
+      if (!left) {
+        next.push(cur);
+        return;
+      }
+      for (let i = start; i < vars.length; i++) rec(i, [...cur, vars[i]], left - 1);
+    };
+    rec(0, [], k);
+    out = out.concat(next);
+  }
+  // [변수 목록] -> Poly 단항식
+  return out.map((vs) => {
+    const m = new Map();
+    for (const v of vs) m.set(v, (m.get(v) || 0) + 1);
+    return { deg: vs.length, poly: Poly.fromTerms([{ m: [...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)), c: Q.ONE }]) };
+  });
+}
+
+const colMap = (p) => {
+  const m = new Map();
+  for (const [k, t] of p.terms) m.set(k, t.c);
+  return m;
+};
+
+/** 목표 T ≥ 0 (strict: > 0) 를 "0 이상인 항들의 합" 으로 쓰는 증명서를 선형계획법으로 찾습니다. */
+function psatzSearch(T, H, strict) {
+  const vars = [...new Set([...T.vars(true), ...H.ineqs.flatMap((g) => [...g.poly.vars(true)]), ...H.eqs.flatMap((e) => [...e.vars(true)])])];
+  if (vars.some((v) => isAtom(v) && ["root", "sin", "cos"].includes(atoms.get(v).fn)) || vars.length > 4) return null;
+  vars.sort();
+  const d = Math.max(T.totalDegree(), 1);
+  if (d > 8) return null;
+  const half = Math.floor(d / 2);
+  const mons = monomialsUpTo(vars, half);
+  // 제곱할 바탕: 단항식, 단항식 ± 단항식
+  const bases = [];
+  for (const a of mons) if (a.deg >= 1) bases.push({ deg: a.deg, poly: a.poly });
+  for (let i = 0; i < mons.length; i++)
+    for (let j = i + 1; j < mons.length; j++) {
+      const dg = Math.max(mons[i].deg, mons[j].deg);
+      bases.push({ deg: dg, poly: mons[i].poly.sub(mons[j].poly) }, { deg: dg, poly: mons[i].poly.add(mons[j].poly) });
+    }
+  // 가정들의 곱
+  const hp = [{ hyps: [], deg: 0, poly: Poly.const(1) }];
+  H.ineqs.forEach((g, i) => {
+    const dg = g.poly.totalDegree();
+    if (dg <= d) hp.push({ hyps: [i], deg: dg, poly: g.poly });
+  });
+  for (let i = 0; i < H.ineqs.length; i++)
+    for (let j = i; j < H.ineqs.length; j++) {
+      const dg = H.ineqs[i].poly.totalDegree() + H.ineqs[j].poly.totalDegree();
+      if (dg <= d) hp.push({ hyps: [i, j], deg: dg, poly: H.ineqs[i].poly.mul(H.ineqs[j].poly) });
+    }
+  const cols = [];
+  const meta = [];
+  const addCol = (poly, m) => {
+    if (poly.isZero() || cols.length > 1500) return;
+    cols.push(colMap(poly));
+    meta.push(m);
+  };
+  for (const h of hp) {
+    addCol(h.poly, { sq: [], hyps: h.hyps });
+    for (const b of bases) if (h.deg + 2 * b.deg <= d) addCol(h.poly.mul(b.poly).mul(b.poly), { sq: [b.poly], hyps: h.hyps });
+  }
+  // 두 제곱의 곱 (x⁴ + y⁴ ≥ x³y + xy³ 같은 경우)
+  const lin = bases.filter((b) => b.deg === 1);
+  if (d >= 4)
+    for (let i = 0; i < lin.length; i++)
+      for (let j = i; j < lin.length; j++) {
+        const q = lin[i].poly.mul(lin[j].poly);
+        addCol(q.mul(q), { sq: [lin[i].poly, lin[j].poly], hyps: [] });
+      }
+  // 등식 가정 × 단항식 (부호 자유)
+  H.eqs.forEach((e, i) => {
+    const de = e.totalDegree();
+    for (const mo of monomialsUpTo(vars, Math.max(0, d - de))) {
+      const p = e.mul(mo.poly);
+      addCol(p, { eq: i, m: mo.poly, sign: 1 });
+      addCol(p.neg(), { eq: i, m: mo.poly, sign: -1 });
+    }
+  });
+  const build = (x, extra) => {
+    const terms = [];
+    let cofs = H.eqs.map(() => new Poly());
+    x.forEach((c, j) => {
+      if (c.isZero()) return;
+      const mt = meta[j];
+      if (mt.eq !== undefined) cofs[mt.eq] = cofs[mt.eq].add(mt.m.scale(c.mul(new Q(BigInt(mt.sign)))));
+      else terms.push({ c, sq: mt.sq, hyps: mt.hyps });
+    });
+    if (extra) terms.push(extra);
+    return { type: "psatz", target: T, terms, ineqs: H.ineqs, gens: H.eqs, cofs, strict };
+  };
+  const x = feasible(cols, colMap(T));
+  if (x) {
+    const cert = build(x);
+    if (kernelCheck(cert)) return cert;
+  }
+  if (!strict) return null;
+  // 엄격한 부등식: 양수인 항 하나를 조금 떼어 놓고 다시 시도
+  const strictCols = meta.map((m, j) => j).filter((j) => meta[j].sq && !meta[j].sq.length && meta[j].hyps.every((h) => H.ineqs[h].strict));
+  for (const j of strictCols.slice(0, 6)) {
+    for (const eps of [new Q(1n), new Q(1n, 10n), new Q(1n, 1000n)]) {
+      const sub = new Map(colMap(T));
+      for (const [k, v] of cols[j]) sub.set(k, (sub.get(k) || Q.ZERO).sub(v.mul(eps)));
+      const y = feasible(cols, sub);
+      if (y) {
+        const cert = build(y, { c: eps, sq: [], hyps: meta[j].hyps });
+        if (kernelCheck(cert)) return cert;
+      }
+    }
+  }
+  return null;
+}
+
 /** 이차식을 완전제곱의 합으로 (라그랑주 방법). 실패하면 null */
 function sumOfSquares(P) {
   const parts = [];
@@ -356,7 +547,7 @@ function sumOfSquares(P) {
     if (!vars.length) break;
     if (rest.totalDegree() > 2) return null;
     const v = vars.find((w) => rest.degreeIn(w) === 2);
-    if (!v) return null; // 1차로만 남은 문자가 있으면 얼마든지 작아질 수 있음
+    if (!v) return null;
     const cs = rest.coeffsIn(v);
     if (!cs[2].isConst()) return null;
     const a = cs[2].constValue();
@@ -369,24 +560,127 @@ function sumOfSquares(P) {
   return { parts, c: rest.constValue() };
 }
 
-function sosAst({ parts, c }) {
+/** 증명서를 사람이 읽는 식으로 */
+function certAst(cert, H, hypAsts) {
   let node = null;
-  for (const { a, lin } of parts) {
-    let sq = { type: "bin", op: "^", left: { type: "paren", arg: polyToAst(lin) }, right: { type: "num", value: new Q(2n) } };
-    if (!a.isOne()) sq = { type: "bin", op: "*", left: { type: "num", value: a }, right: sq };
-    node = node ? { type: "bin", op: "+", left: node, right: sq } : sq;
+  const add = (t) => (node = node ? { type: "bin", op: "+", left: node, right: t } : t);
+  for (const t of cert.terms) {
+    let f = null;
+    const mul = (x) => (f = f ? { type: "bin", op: "*", left: f, right: x } : x);
+    for (const h of t.hyps) mul({ type: "paren", arg: hypAsts ? hypAsts[h] : polyToAst(H.ineqs[h].poly) });
+    for (const q of t.sq) mul({ type: "bin", op: "^", left: { type: "paren", arg: polyToAst(q) }, right: { type: "num", value: new Q(2n) } });
+    if (!f) f = { type: "num", value: t.c };
+    else if (!t.c.isOne()) f = { type: "bin", op: "*", left: { type: "num", value: t.c }, right: f };
+    add(f);
   }
-  if (!c.isZero() || !node) node = node ? { type: "bin", op: "+", left: node, right: { type: "num", value: c } } : { type: "num", value: c };
-  return node;
+  return node || { type: "num", value: Q.ZERO };
 }
 
 /**
- * op: <, >, ≤, ≥. 반환 { ok, steps: [html], counterexample?, unknown? }
+ * f ≥ 0 (strict 이면 > 0) 를 증명. 반환 { ok, cert, explain: [html] }
  */
-export function autoProveIneq(leftAst, op, rightAst, scope) {
+export function proveNonneg(f, strict, H = NO_HYPS) {
+  const explain = [];
+  const sym = strict ? "&gt;" : "≥";
+  let T;
+  if (f.den.isConst()) T = f.num.scale(Q.ONE.div(f.den.constValue()));
+  else {
+    T = f.num.mul(f.den);
+    explain.push(`분모의 제곱(항상 양수)을 곱해서 ${rfHtml(new RF(T))} ${sym} 0 을 보여요.`);
+  }
+  if (T.isConst()) {
+    const s = T.constValue().sign();
+    const ok = strict ? s > 0 : s >= 0;
+    const cert = { type: "psatz", target: T, terms: ok && s > 0 ? [{ c: T.constValue(), sq: [], hyps: [] }] : [], ineqs: [], gens: [], cofs: [], strict };
+    return ok && kernelCheck(cert) ? { ok, cert, explain: [`${rfHtml(new RF(T))} ${sym} 0`] } : { ok: false, explain };
+  }
+  // 1) (양수)·(제곱) 꼴
+  const fz = factorPoly(T);
+  if (!strict && fz.content.sign() > 0 && fz.factors.length && fz.factors.every((x) => x.mult % 2 === 0)) {
+    const base = fz.factors.reduce((acc, x) => acc.mul(x.poly.pow(x.mult / 2)), Poly.const(1));
+    const cert = { type: "psatz", target: T, terms: [{ c: fz.content, sq: [base], hyps: [] }], ineqs: [], gens: [], cofs: [], strict };
+    if (kernelCheck(cert)) {
+      explain.push(`인수분해하면 ${toHtml(factorAst(fz))} 이고, 제곱은 항상 0 이상이에요.`);
+      return { ok: true, cert, explain };
+    }
+  }
+  // 2) 완전제곱식의 합 (이차식)
+  if (H.empty || !H.ineqs.length) {
+    const sos = sumOfSquares(T);
+    if (sos && sos.c.sign() >= 0 && (!strict || sos.c.sign() > 0)) {
+      const terms = sos.parts.map((p) => ({ c: p.a, sq: [p.lin], hyps: [] }));
+      if (!sos.c.isZero()) terms.push({ c: sos.c, sq: [], hyps: [] });
+      const cert = { type: "psatz", target: T, terms, ineqs: [], gens: [], cofs: [], strict };
+      if (kernelCheck(cert)) {
+        explain.push(`완전제곱꼴로 바꾸면: ${toHtml(certAst(cert, H))}`);
+        explain.push(sos.c.sign() > 0 ? `제곱은 0 이상이고 남은 상수가 양수라 항상 0보다 커요.` : "제곱(에 양수를 곱한 것)의 합은 항상 0 이상이에요.");
+        return { ok: true, cert, explain };
+      }
+    }
+  }
+  // 3) 선형계획법으로 "0 이상인 항들의 합" 찾기 (가정 포함)
+  let cert = null;
+  try {
+    cert = psatzSearch(T, H, strict);
+  } catch {
+    cert = null;
+  }
+  if (cert) {
+    const usesHyp = cert.terms.some((t) => t.hyps.length) || cert.cofs.some((c) => !c.isZero());
+    explain.push(`${usesHyp ? "가정을 써서 " : ""}0 이상인 항들의 합으로 쓸 수 있어요: ${rfHtml(new RF(T))} = ${toHtml(certAst(cert, H))}${cert.cofs.some((c) => !c.isZero()) ? " + (등식 가정에서 0인 항)" : ""}`);
+    if (usesHyp) explain.push("괄호 안의 가정 식들은 모두 0 이상이고, 제곱도 0 이상이에요.");
+    return { ok: true, cert, explain };
+  }
+  return { ok: false, explain };
+}
+
+// ---------- 자동 증명: 부등식 ----------
+/** 식 안의 |u| 원자들 */
+function absAtoms(rf) {
+  return [...rf.num.vars(true), ...rf.den.vars(true)].filter((v) => isAtom(v) && atoms.get(v).fn === "abs");
+}
+
+/** 절댓값이 있으면 부호로 경우를 나눠 D ≥ 0 (또는 > 0) 증명 */
+export function proveNonnegCases(D, strict, H = NO_HYPS) {
+  const abs = absAtoms(D);
+  if (!abs.length) {
+    const r = proveNonneg(D, strict, H);
+    return { ok: r.ok, explain: r.explain, certs: r.cert ? [r.cert] : [] };
+  }
+  const sym = strict ? "&gt;" : "≥";
+  const explain = [];
+  if (abs.length > 3) return { ok: false, explain: ["절댓값이 너무 많아서 경우를 나누지 못했어요."] };
+  explain.push(`절댓값 안의 부호에 따라 ${1 << abs.length}가지 경우로 나눠요.`);
+  const certs = [];
+  for (let mask = 0; mask < 1 << abs.length; mask++) {
+    let Dk = D;
+    const extra = [];
+    const desc = [];
+    abs.forEach((a, i) => {
+      const u = atoms.get(a).arg;
+      const pos = !(mask & (1 << i));
+      Dk = Dk.subst(a, pos ? u : u.neg());
+      extra.push({ left: u, right: RF.const(0), op: pos ? "≥" : "≤" });
+      desc.push(`${rfHtml(u)} ${pos ? "≥" : "&lt;"} 0`);
+    });
+    const Hk = buildHyps([...(H.src || []), ...extra]);
+    const r = proveNonneg(Dk, strict, Hk);
+    if (!r.ok) {
+      explain.push(`경우 ${desc.join(", ")}: 증명하지 못했어요.`);
+      return { ok: false, explain };
+    }
+    explain.push(`경우 ${desc.join(", ")}: ${rfHtml(Dk)} ${sym} 0 ✓`);
+    certs.push(r.cert);
+  }
+  return { ok: true, explain, certs };
+}
+
+/**
+ * op: <, >, ≤, ≥. 반환 { ok, steps: [html], counterexample?, unknown?, cert? }
+ */
+export function autoProveIneq(leftAst, op, rightAst, scope, H = NO_HYPS) {
   const L = toAlg(leftAst, scope);
   const R = toAlg(rightAst, scope);
-  // 큰 쪽 - 작은 쪽 ≥ 0 (또는 > 0) 꼴로
   const [big, small, bigAst, smallAst] = op === "<" || op === "≤" ? [R, L, rightAst, leftAst] : [L, R, leftAst, rightAst];
   const strict = op === "<" || op === ">";
   const D = big.sub(small);
@@ -397,57 +691,34 @@ export function autoProveIneq(leftAst, op, rightAst, scope) {
   if (!isZeroAst) steps.push(`${toHtml(diffAst)} ${sym} 0 을 보이면 돼요.`);
   if (toText(diffAst) !== toText(rfToAst(D))) steps.push(`정리하면: ${toHtml(diffAst)} = ${rfHtml(D)}`);
   const vars = freeVars(D);
-  const numericCheck = () =>
-    findCounterexample(vars, (vals) => {
-      const a = evalNum(leftAst, scope, vals);
-      const b = evalNum(rightAst, scope, vals);
-      if (!isFinite(a) || !isFinite(b)) throw new Error("skip");
-      const eps = 1e-12;
-      return { "<": a < b - eps, ">": a > b + eps, "≤": a <= b + eps, "≥": a >= b - eps }[op];
-    });
   const fail = () => {
-    const ce = numericCheck();
-    if (ce)
-      return {
-        ok: false,
-        steps,
-        counterexample: ce,
-        ceLeft: evalNum(leftAst, scope, ce),
-        ceRight: evalNum(rightAst, scope, ce),
-      };
+    const ce = H.empty
+      ? findCounterexample(vars, (vals) => {
+          const a = evalNum(leftAst, scope, vals);
+          const b = evalNum(rightAst, scope, vals);
+          if (!isFinite(a) || !isFinite(b)) throw new Error("skip");
+          const eps = 1e-12;
+          return { "<": a < b - eps, ">": a > b + eps, "≤": a <= b + eps, "≥": a >= b - eps }[op];
+        })
+      : null;
+    if (ce) return { ok: false, steps, counterexample: ce, ceLeft: evalNum(leftAst, scope, ce), ceRight: evalNum(rightAst, scope, ce) };
     return { ok: false, unknown: true, steps };
   };
-  if (D.isConst()) {
-    const s = D.constValue().sign();
-    const ok = strict ? s > 0 : s >= 0;
-    steps.push(ok ? `${rfHtml(D)} ${sym} 0 이므로 참이에요.` : `${rfHtml(D)} 는 ${sym} 0 이 아니라 거짓이에요.`);
-    return ok ? { ok, steps } : fail();
+  // 절댓값이 있으면 경우를 나눔
+  if (absAtoms(D).length) {
+    const r = proveNonnegCases(D, strict, H);
+    steps.push(...r.explain);
+    if (!r.ok) return fail();
+    steps.push(`모든 경우에서 성립하므로 ${toHtml(bigAst)} ${sym} ${toHtml(smallAst)} ∎`);
+    return { ok: true, steps, certs: r.certs };
   }
-  if (!D.den.isConst()) {
-    steps.push("분수식 부등식은 아직 자동으로 증명하지 못해요.");
-    return fail();
-  }
-  const P = D.num;
-  // 1) 인수분해했더니 (양수)·(제곱) 꼴
-  const fz = factorPoly(P);
-  if (!strict && fz.content.sign() > 0 && fz.factors.length && fz.factors.every((f) => f.mult % 2 === 0)) {
-    steps.push(`인수분해하면 ${toHtml(factorAst(fz))} 이고, 제곱은 항상 0 이상이에요.`);
+  const r = proveNonneg(D, strict, H);
+  steps.push(...r.explain);
+  if (r.ok) {
     steps.push(`따라서 ${toHtml(bigAst)} ${sym} ${toHtml(smallAst)} ∎`);
-    return { ok: true, steps };
-  }
-  // 2) 완전제곱식의 합
-  const sos = sumOfSquares(P);
-  if (sos && sos.c.sign() >= 0 && (!strict || sos.c.sign() > 0)) {
-    steps.push(`완전제곱꼴로 바꾸면: ${toHtml(sosAst(sos))}`);
-    steps.push(
-      sos.c.sign() > 0
-        ? `제곱은 0 이상이고 ${toHtml({ type: "num", value: sos.c })} &gt; 0 이므로 전체는 항상 0보다 커요.`
-        : "제곱(에 양수를 곱한 것)의 합은 항상 0 이상이에요.",
-    );
-    steps.push(`따라서 ${toHtml(bigAst)} ${sym} ${toHtml(smallAst)} ∎`);
-    return { ok: true, steps };
+    return { ok: true, steps, cert: r.cert };
   }
   return fail();
 }
 
-export { rfHtml, NO_HYPS };
+export { rfHtml };

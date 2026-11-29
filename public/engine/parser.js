@@ -31,6 +31,14 @@ export const BUILTIN_FUNCS = {
   조합: "comb",
   perm: "perm",
   순열: "perm",
+  root: "root",
+  cbrt: "cbrt",
+  sec: "sec",
+  csc: "csc",
+  cot: "cot",
+  sum: "sum",
+  합: "sum",
+  Σ: "sum",
 };
 
 export const CONSTANTS = { pi: "π", π: "π", e: "e", 파이: "π" };
@@ -107,6 +115,8 @@ export function tokenize(src) {
       "≠": "≠",
       "!": "!",
       "√": "√",
+      "∛": "∛",
+      "∜": "∜",
       "|": "|",
     };
     if (map1[ch]) {
@@ -188,7 +198,7 @@ export function parse(src, ctx = {}) {
 
   const startsPrimary = () => {
     const t = peek();
-    return t.t === "num" || t.t === "id" || (t.t === "op" && (t.v === "(" || t.v === "√"));
+    return t.t === "num" || t.t === "id" || (t.t === "op" && (t.v === "(" || t.v === "√" || t.v === "∛" || t.v === "∜"));
   };
 
   function term() {
@@ -288,6 +298,10 @@ export function parse(src, ctx = {}) {
     if (isOp("√")) {
       next();
       return { type: "call", name: "sqrt", args: [postfix()] };
+    }
+    if (isOp("∛") || isOp("∜")) {
+      const k = next().v === "∛" ? 3 : 4;
+      return { type: "call", name: "root", args: [postfix(), { type: "num", value: new Q(BigInt(k)) }] };
     }
     if (isOp("|")) {
       next();

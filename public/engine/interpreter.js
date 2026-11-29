@@ -4,7 +4,8 @@ import { parse, splitTopLevel, BUILTIN_FUNCS, CONSTANTS } from "./parser.js";
 import { toAlg, evalNum, makeScope, derivRF } from "./algebra.js";
 import { toHtml, toText, rfHtml, rfText, rfToAst, fmtNum } from "./printer.js";
 import { factorPoly, factorAst, solveEquations, rootHtml, solveUni } from "./solve.js";
-import { toCoeffArray, isAtom } from "./poly.js";
+import { toCoeffArray, isAtom, RF, atoms } from "./poly.js";
+const atomInfo = (v) => atoms.get(v);
 import {
   checkEqual,
   buildHyps,
@@ -16,10 +17,13 @@ import {
   substAst,
   findCounterexample,
   valsHtml,
+  proveNonneg,
+  proveNonnegCases,
+  NO_HYPS,
 } from "./prove.js";
 
 const KEYWORDS = [
-  ["define", ["정의", "def", "define", "let"]],
+  ["define", ["정의", "def", "define"]],
   ["compute", ["계산", "eval", "calc", "compute", "값"]],
   ["expand", ["전개", "expand", "간단히", "simplify"]],
   ["primefactor", ["소인수분해", "primefactor", "primes"]],
@@ -31,6 +35,9 @@ const KEYWORDS = [
   ["theorem", ["정리", "theorem", "lemma", "명제", "보조정리"]],
   ["plot", ["그래프", "plot", "graph", "그려"]],
   ["assume", ["가정", "assume", "given"]],
+  ["case", ["경우", "case"]],
+  ["induction", ["귀납법", "induction"]],
+  ["let", ["놓기", "let", "take"]],
   ["proof", ["증명", "proof"]],
   ["end", ["끝", "qed", "end", "∎", "증명끝"]],
 ];
@@ -83,6 +90,8 @@ export function run(source) {
     i++;
     if (!code) continue;
     let [kind, rest] = splitKeyword(code);
+    scope.conds = new Map();
+    const before = out.length;
     try {
       if (!kind) {
         // 키워드 없이: f(x) := ..., 등식/부등식은 확인, 나머지는 계산
@@ -120,7 +129,7 @@ export function run(source) {
           out.push(doCheck(lineNo, rest, scope, P));
           break;
         case "autoprove": {
-          const r = doAutoProve(lineNo, rest, scope, P, [], null);
+          const r = doAutoProve(lineNo, parseStatement(rest, P), scope, P, [], null, theorems);
           r.autoCmd = rest;
           out.push(r);
           break;
@@ -129,7 +138,7 @@ export function run(source) {
           out.push(doPlot(lineNo, rest, scope, P, defs));
           break;
         case "theorem": {
-          const r = doTheorem(lineNo, rest, lines, i, scope, P, theorems, note);
+          const r = doTheorem(lineNo, rest, lines, i, scope, P, theorems);
           i = r.next;
           out.push(r.result);
           break;
@@ -140,6 +149,11 @@ export function run(source) {
         case "proof":
           out.push(result(lineNo, "info", "warn", "무엇을 증명할지 먼저 '정리 이름: 식' 으로 써 주세요."));
           break;
+        case "case":
+        case "induction":
+        case "let":
+          out.push(result(lineNo, "info", "warn", "'경우', '귀납법', '놓기' 는 증명 안에서 써요."));
+          break;
         case "end":
           out.push(result(lineNo, "info", "warn", "'끝' 앞에 시작한 증명이 없어요."));
           break;
@@ -147,8 +161,47 @@ export function run(source) {
     } catch (e) {
       out.push(errorResult(lineNo, e, code));
     }
+    // 정의역 조건 붙이기
+    for (const r of out.slice(before)) {
+      if (r.status === "err" || ["solve", "plot", "primefactor", "info"].includes(r.kind)) continue;
+      const conds = [...scope.conds.values()].filter((c) => !discharged(c, r.H || NO_HYPS));
+      if (!conds.length) continue;
+      r.conds = conds.map(condText);
+      r.body.push(`<span class="cond">단, ${r.conds.join(", ")} 일 때</span>`);
+      if (r.kind === "proof" || r.kind === "check") r.body.push("(식에 분모·근호·로그가 있어서, 이 조건에서만 성립해요.)");
+    }
+    for (const r of out.slice(before)) delete r.H;
   }
   return out;
+}
+
+function discharged(c, H) {
+  try {
+    if (c.op === "≥") return proveNonneg(c.rf, false, H).ok;
+    if (c.op === ">") return proveNonneg(c.rf, true, H).ok;
+    // ≠ 0: 가정에 있거나, 항상 양수/음수
+    const P = c.rf.num;
+    for (const n of H.neqs) {
+      const q = new RF(n).div(new RF(P));
+      if (q.isConst()) return true;
+    }
+    return proveNonneg(c.rf, true, H).ok || proveNonneg(c.rf.neg(), true, H).ok;
+  } catch {
+    return false;
+  }
+}
+
+function condText(c) {
+  const rf = c.rf;
+  const vars = [...rf.vars()];
+  if (rf.isPoly() && vars.length === 1 && rf.num.degreeIn(vars[0]) === 1 && [...rf.num.vars(true)].length === 1) {
+    const [c0, c1] = rf.num.coeffsIn(vars[0]).map((p) => p.constValue());
+    const val = c0.neg().div(c1);
+    let op = c.op;
+    if (c1.sign() < 0 && op !== "≠") op = op === "≥" ? "≤" : "&lt;";
+    return `${Vh(vars[0])} ${op === ">" ? "&gt;" : op} ${rfHtml(RF.const(val))}`;
+  }
+  return `${rfHtml(rf)} ${c.op === ">" ? "&gt;" : c.op} 0`;
 }
 
 function errorResult(line, e, code) {
@@ -395,6 +448,7 @@ function checkRel(line, ast, scope) {
     const truth = ast.op === "=" ? eq : !eq;
     const r = result(line, "check", truth ? "ok" : "err", `${toHtml(ast)} — ${truth ? "참" : "거짓"}${vars.length && ast.op === "=" && eq ? " (항상 성립하는 항등식)" : ""}`);
     r.truth = truth;
+    if (eq && c.how !== "numeric") r.trust = "kernel";
     if (eq && c.how === "numeric") {
       r.status = "warn";
       r.body.push("여러 값을 넣어 보면 같지만, 기호 계산으로는 끝까지 확인하지 못했어요. (예: sin²x + cos²x = 1)");
@@ -435,14 +489,22 @@ function ineqResult(line, ast, pr, kind) {
   if (pr.counterexample) r.body.push(`반례: ${valsHtml(pr.counterexample)} 이면 왼쪽 = ${fmtNum(pr.ceLeft)}, 오른쪽 = ${fmtNum(pr.ceRight)}`);
   if (pr.unknown) r.body.push("여러 값을 넣어 봤을 때 반례는 없었지만, 증명 방법(인수분해·완전제곱)을 찾지 못했어요.");
   r.truth = pr.ok;
+  if (pr.ok) r.trust = "kernel";
   return r;
 }
 
 // ---------- 자동 증명 ----------
-function doAutoProve(line, rest, scope, P, hypAsts, name) {
+const REL_SYM = { "<": "&lt;", ">": "&gt;", "≤": "≤", "≥": "≥", "=": "=", "≠": "≠" };
+
+function hypsOf(hypAsts, scope) {
+  return hypAsts.map((h) => ({ left: toAlg(h.left, scope), right: toAlg(h.right, scope), op: h.op }));
+}
+
+function doAutoProve(line, rest, scope, P, hypAsts, name, theorems) {
   const ast = typeof rest === "string" ? P(rest) : rest;
+  if (ast.type === "exists") return proveExists(line, ast, scope, P, hypAsts, name, null);
   if (ast.type !== "rel") throw new MathError("증명할 등식이나 부등식을 써 주세요.", "예: 자동증명 (a+b)^2 = a^2 + 2ab + b^2");
-  const hyps = hypAsts.map((h) => ({ left: toAlg(h.left, scope), right: toAlg(h.right, scope) }));
+  const hyps = hypsOf(hypAsts, scope);
   const H = buildHyps(hyps);
   const title = (name ? `<b>${escapeHtml(name)}</b>: ` : "") + toHtml(ast);
   if (ast.op === "=") {
@@ -453,7 +515,15 @@ function doAutoProve(line, rest, scope, P, hypAsts, name) {
       r.code = pr.code;
       r.body.push(pr.how === "numeric" ? "기호 계산으로는 끝까지 못 갔지만, 여러 값을 넣었을 때 항상 같았어요." : "자동으로 만든 증명이에요. 아래 코드를 복사해서 직접 고쳐 볼 수도 있어요.");
       r.proven = pr.how !== "numeric";
+      r.trust = pr.how === "numeric" ? "numeric" : "kernel";
+      r.H = H;
       return r;
+    }
+    // 합(Σ)이 있으면 귀납법으로 다시 시도
+    const n = inductionVar(ast, scope);
+    if (n) {
+      const ind = proveInduction(line, ast, scope, P, hypAsts, name, n.n, n.start, null);
+      if (ind.proven) return ind;
     }
     const r = result(line, "proof", "err", `${title} — 증명할 수 없어요`);
     r.body.push(`정리해 보면 (왼쪽) − (오른쪽) = ${rfHtml(pr.diff)} 이라서 0이 아니에요.`);
@@ -462,45 +532,244 @@ function doAutoProve(line, rest, scope, P, hypAsts, name) {
     return r;
   }
   if (ast.op === "≠") throw new MathError("≠ 는 증명 대신 '확인' 을 써 주세요.");
-  if (hyps.length) throw new MathError("가정이 있는 부등식은 아직 자동으로 증명하지 못해요.");
-  const pr = autoProveIneq(ast.left, ast.op, ast.right, scope);
+  const pr = autoProveIneq(ast.left, ast.op, ast.right, scope, H);
+  if (!pr.ok) {
+    const n = inductionVar(ast, scope);
+    if (n) {
+      const ind = proveInduction(line, ast, scope, P, hypAsts, name, n.n, n.start, null);
+      if (ind.proven) return ind;
+    }
+  }
   const r = ineqResult(line, ast, pr, "proof");
   r.title = title + r.title.slice(toHtml(ast).length);
   r.proven = pr.ok;
+  r.H = H;
+  return r;
+}
+
+/** 합(…, n) 이나 2^n 처럼 귀납법이 필요한 변수 */
+function inductionVar(ast, scope) {
+  let found = null;
+  const walk = (x) => {
+    if (!x || found) return;
+    if (x.type === "call" && BUILTIN_FUNCS[x.name] === "sum" && x.args.length === 4) {
+      const b = x.args[3];
+      const a = x.args[2];
+      if (b.type === "var") found = { n: b.name, start: a.type === "num" && a.value.isInt() ? Number(a.value.n) : 0 };
+    }
+    if (x.type === "bin" && x.op === "^" && x.right.type === "var" && x.left.type === "num") found = { n: x.right.name, start: 0 };
+    for (const k of ["left", "right", "arg"]) walk(x[k]);
+    (x.args || []).forEach(walk);
+  };
+  walk(ast);
+  void scope;
+  return found;
+}
+
+// ---------- 존재 ----------
+function stmtHtml(ast) {
+  if (ast.type === "exists") return `존재 ${ast.vars.map(Vh).join(", ")}: ${toHtml(ast.body)}`;
+  return toHtml(ast);
+}
+
+function proveExists(line, ast, scope, P, hypAsts, name, witnessMap) {
+  const title = (name ? `<b>${escapeHtml(name)}</b>: ` : "") + stmtHtml(ast);
+  const inner = ast.body;
+  let wit = witnessMap;
+  const steps = [];
+  if (!wit) {
+    // 자동: 방정식이면 풀어서, 부등식이면 작은 값들을 넣어 보며 찾기
+    if (inner.type === "rel" && inner.op === "=") {
+      try {
+        const sol = solveEquations([{ left: toAlg(inner.left, scope), right: toAlg(inner.right, scope) }], ast.vars.length === 1 ? ast.vars[0] : null);
+        const first = sol.solutions.find((m) => ast.vars.every((v) => m.get(v)?.value));
+        if (first) {
+          wit = new Map(ast.vars.map((v) => [v, rfToAst(first.get(v).value)]));
+          steps.push({ html: `방정식을 풀어서 찾은 값을 넣어 봐요.`, status: "info" });
+        }
+      } catch {
+        /* 아래에서 시도 */
+      }
+    }
+    if (!wit && inner.type === "rel") {
+      const cands = [0, 1, -1, 2, -2, 3, -3, new Q(1n, 2n), 10];
+      for (let t = 0; t < Math.pow(cands.length, ast.vars.length) && !wit; t++) {
+        let x = t;
+        const map = new Map();
+        for (const v of ast.vars) {
+          const c = cands[x % cands.length];
+          x = Math.floor(x / cands.length);
+          map.set(v, { type: "num", value: c instanceof Q ? c : new Q(BigInt(c)) });
+        }
+        try {
+          const L = toAlg(substAst(inner.left, map), scope);
+          const R = toAlg(substAst(inner.right, map), scope);
+          const d = L.sub(R);
+          if (!d.isConst()) continue;
+          const sg = d.constValue().sign();
+          if ({ "=": sg === 0, "<": sg < 0, ">": sg > 0, "≤": sg <= 0, "≥": sg >= 0, "≠": sg !== 0 }[inner.op]) wit = map;
+        } catch {
+          /* 다음 후보 */
+        }
+      }
+    }
+  }
+  if (!wit) {
+    const r = result(line, "proof", "warn", `${title} — 예가 되는 값을 찾지 못했어요`);
+    r.body.push("<code>증명</code> 아래에 <code>놓기 x = 값</code> 으로 직접 값을 정해 보세요.");
+    return r;
+  }
+  const sub = substAst(inner, wit);
+  const L = toAlg(sub.left, scope);
+  const R = toAlg(sub.right, scope);
+  steps.push({ html: [...wit.entries()].map(([v, a]) => `${Vh(v)} = ${toHtml(a)}`).join(", ") + " 로 놓으면", status: "start" });
+  let ok;
+  if (sub.op === "=") ok = checkEqual(L, R).ok && checkEqual(L, R).how !== "numeric";
+  else {
+    const pr = autoProveIneq(sub.left, sub.op, sub.right, scope);
+    ok = pr.ok;
+  }
+  steps.push({ html: `${toHtml(sub)} ${ok ? "✓" : "✗"}`, status: ok ? "ok" : "err" });
+  const r = result(line, "proof", ok ? "ok" : "err", `${title} — ${ok ? "증명 완료 ∎" : "이 값으로는 성립하지 않아요"}`);
+  r.steps = steps;
+  r.proven = ok;
+  r.trust = ok ? "kernel" : null;
+  void P;
+  void hypAsts;
+  return r;
+}
+
+// ---------- 귀납법 ----------
+function shiftAst(ast, n, by) {
+  return substAst(ast, new Map([[n, by === 0 ? { type: "var", name: n } : { type: "bin", op: "+", left: { type: "var", name: n }, right: { type: "num", value: new Q(BigInt(by)) } }]])));
+}
+
+function proveInduction(line, goal, scope, P, hypAsts, name, n, start, title0) {
+  const title = title0 || (name ? `<b>${escapeHtml(name)}</b>: ` : "") + toHtml(goal);
+  const steps = [];
+  const baseMap = new Map([[n, { type: "num", value: new Q(BigInt(start)) }]]);
+  const base = substAst(goal, baseMap);
+  // 기초 단계
+  let baseOk;
+  const bl = toAlg(base.left, scope);
+  const br = toAlg(base.right, scope);
+  if (goal.op === "=") baseOk = checkEqual(bl, br).ok;
+  else baseOk = autoProveIneq(base.left, goal.op, base.right, scope).ok;
+  steps.push({ html: `기초: ${Vh(n)} = ${start} 일 때 ${toHtml(base)} → 왼쪽 = ${rfHtml(bl)}, 오른쪽 = ${rfHtml(br)}`, status: baseOk ? "ok" : "err" });
+  // 귀납 단계
+  const ih = { left: goal.left, right: goal.right, op: goal.op };
+  const nGe = { left: { type: "var", name: n }, right: { type: "num", value: new Q(BigInt(start)) }, op: "≥" };
+  const next = shiftAst(goal, n, 1);
+  steps.push({ html: `귀납 가정: ${toHtml(goal)} 이 성립한다고 하면 (${Vh(n)} ≥ ${start})`, status: "info" });
+  const hyps = hypsOf([...hypAsts, ih, nGe], scope);
+  const H = buildHyps(hyps);
+  let stepOk = false;
+  const sumL = goal.left.type === "call" && BUILTIN_FUNCS[goal.left.name] === "sum" && goal.left.args[3].type === "var" && goal.left.args[3].name === n;
+  if (goal.op === "=" && sumL) {
+    // 합(…, n+1) = 합(…, n) + f(n+1) = (귀납 가정) + f(n+1) = 오른쪽
+    steps.push({ html: `보일 것: ${toHtml(next)}`, status: "info" });
+    const [fAst, kNode] = goal.left.args;
+    const fNext = substAst(fAst, new Map([[kNode.name, { type: "bin", op: "+", left: { type: "var", name: n }, right: { type: "num", value: Q.ONE } }]]));
+    const s1 = { type: "bin", op: "+", left: goal.left, right: foldConsts(fNext) };
+    const s2 = { type: "bin", op: "+", left: goal.right, right: foldConsts(fNext) };
+    const chain = [
+      [next.left, null],
+      [s1, "마지막 항을 떼어 냄"],
+      [s2, "귀납 가정 대입"],
+      [next.right, "정리"],
+    ];
+    stepOk = true;
+    for (let t = 0; t < chain.length; t++) {
+      const [a, why] = chain[t];
+      let good = true;
+      if (t) good = checkEqual(toAlg(chain[t - 1][0], scope), toAlg(a, scope), H).ok;
+      if (!good) stepOk = false;
+      steps.push({ html: (t ? "= " : "") + toHtml(a), reason: why, status: good ? "ok" : "err" });
+    }
+  } else if (goal.op === "=") {
+    const pr = autoProveEq(next.left, next.right, scope, { list: hyps, H });
+    stepOk = pr.ok && pr.how !== "numeric";
+    steps.push({ html: `보일 것: ${toHtml(next)}`, status: "info" });
+    if (stepOk) for (const [i, s] of pr.chain.entries()) steps.push({ html: (i ? "= " : "") + toHtml(s.ast), reason: s.reason ? s.reason.replace("가정 대입", "귀납 가정 대입") : null, status: "ok" });
+    else steps.push({ html: "귀납 가정만으로 다음 단계를 보이지 못했어요.", status: "err" });
+  } else {
+    const pr = autoProveIneq(next.left, goal.op, next.right, scope, H);
+    stepOk = pr.ok;
+    steps.push({ html: `보일 것: ${toHtml(next)}`, status: "info" });
+    for (const s of pr.steps) steps.push({ html: s, status: pr.ok ? "info" : "err" });
+  }
+  const ok = baseOk && stepOk;
+  const r = result(line, "proof", ok ? "ok" : "err", `${title} — ${ok ? "수학적 귀납법으로 증명 완료 ∎" : "귀납법 증명이 완성되지 않았어요"}`);
+  r.steps = steps;
+  r.proven = ok;
+  r.trust = ok ? "kernel" : null;
+  r.body.push(`${Vh(n)} 는 ${start} 이상의 정수로 봐요.`);
+  r.H = buildHyps(hypsOf([...hypAsts, nGe], scope));
+  void P;
   return r;
 }
 
 // ---------- 정리와 증명 ----------
-function splitChain(s) {
-  // 최상위 '=' 로 나눔 (<=, >=, != 제외)
-  const parts = [];
+function splitRelChain(s) {
+  // 최상위 관계 기호로 나눔: [{rel, src}]
+  const out = [];
   let depth = 0;
   let cur = "";
+  let rel = null;
+  const flush = () => {
+    out.push({ rel, src: cur.trim() });
+    cur = "";
+  };
   for (let k = 0; k < s.length; k++) {
     const ch = s[k];
     if ("([{".includes(ch)) depth++;
     if (")]}".includes(ch)) depth--;
-    if (ch === "=" && depth === 0 && !"<>!:".includes(s[k - 1] || "") && s[k + 1] !== "=") {
-      parts.push(cur);
-      cur = "";
-    } else cur += ch;
+    if (depth === 0) {
+      const two = s.slice(k, k + 2);
+      const r2 = { "<=": "≤", ">=": "≥", "!=": "≠" }[two];
+      if (r2) {
+        flush();
+        rel = r2;
+        k++;
+        continue;
+      }
+      if ("=<>≤≥".includes(ch) && s[k + 1] !== "=") {
+        flush();
+        rel = ch;
+        continue;
+      }
+    }
+    cur += ch;
   }
-  parts.push(cur);
-  return parts.map((x) => x.trim());
+  flush();
+  return out;
 }
 
-function doTheorem(line, rest, lines, i, scope, P, theorems, note) {
+const EXISTS_RE = /^(?:존재|exists|∃|어떤)\s+([A-Za-zͰ-Ͽ](?:\s*,\s*[A-Za-zͰ-Ͽ])*)\s*(?:에\s*대해)?\s*[,:]\s*(.+)$/s;
+
+function parseStatement(src, P) {
+  const m = EXISTS_RE.exec(src.trim());
+  if (m) return { type: "exists", vars: m[1].split(",").map((x) => x.trim()), body: P(m[2]) };
+  return P(src);
+}
+
+function doTheorem(line, rest, lines, i, scope, P, theorems) {
   const m = /^([^:]+?)\s*:\s*(.+)$/s.exec(rest);
-  let name, stmtSrc;
-  if (m && !/[=<>≤≥]/.test(m[1])) {
+  let name, stmtSrc, params = null;
+  if (m && !/[=<>≤≥]/.test(m[1]) && !EXISTS_RE.test(rest)) {
     name = m[1].trim();
+    const pm = /^(.+?)\((.*)\)$/.exec(name);
+    if (pm) {
+      name = pm[1].trim();
+      params = pm[2].split(",").map((x) => x.trim()).filter(Boolean);
+    }
     stmtSrc = m[2];
   } else {
     name = `정리${theorems.size + 1}`;
     stmtSrc = rest;
   }
-  const goal = P(stmtSrc);
-  if (goal.type !== "rel") throw new MathError("정리에는 등식이나 부등식을 써야 해요.", "예: 정리 제곱공식: (a+b)^2 = a^2 + 2ab + b^2");
+  const goal = parseStatement(stmtSrc, P);
+  if (goal.type !== "rel" && goal.type !== "exists") throw new MathError("정리에는 등식이나 부등식을 써야 해요.", "예: 정리 제곱공식: (a+b)^2 = a^2 + 2ab + b^2");
   // 가정
   const hyps = [];
   let j = i;
@@ -510,10 +779,13 @@ function doTheorem(line, rest, lines, i, scope, P, theorems, note) {
     if (!code) continue;
     const [k, r] = splitKeyword(code);
     if (k !== "assume") break;
-    const hs = r.replace(/^[^:=]+:\s*/, (x) => (/[=<>]/.test(x) ? x : ""));
+    const hs = r.replace(/^[^:=<>]+:\s*/, (x) => (/[=<>]/.test(x) ? x : ""));
     const hast = P(hs);
-    if (hast.type !== "rel" || hast.op !== "=") throw new MathError("가정은 지금은 등식(=)만 쓸 수 있어요.", null);
-    hyps.push(hast);
+    const parts = hast.type === "and" ? hast.parts : [hast];
+    for (const h of parts) {
+      if (h.type !== "rel") throw new MathError("가정은 등식이나 부등식으로 써 주세요.", "예: 가정 x = 2, 가정 a > 0");
+      hyps.push(h);
+    }
     hypHtml.push(toHtml(hast));
   }
   // 증명 시작?
@@ -529,13 +801,14 @@ function doTheorem(line, rest, lines, i, scope, P, theorems, note) {
   const res = (r, next) => {
     r.endLine = next;
     if (hypHtml.length) r.body.unshift("가정: " + hypHtml.join(", "));
-    theorems.set(name, { goal, proven: !!r.proven });
+    const freeVars = params || [...new Set(collectVars(goal))].sort();
+    theorems.set(name, { goal, hyps, params: freeVars, proven: !!r.proven });
+    r.theorem = { name, goal, hyps, params: freeVars };
     return { result: r, next };
   };
   if (k2 !== "proof") {
-    // 증명 없이 선언만
-    const r = doAutoProve(line, goal, scope, P, hyps, name);
-    const r2 = result(line, "theorem", "warn", `<b>${escapeHtml(name)}</b>: ${toHtml(goal)} — 증명이 아직 없어요`);
+    const r = doAutoProve(line, goal, scope, P, hyps, name, theorems);
+    const r2 = result(line, "theorem", "warn", `<b>${escapeHtml(name)}</b>: ${stmtHtml(goal)} — 증명이 아직 없어요`);
     if (r.proven) r2.body.push("자동 증명이 가능해요. 아래에 <code>증명 자동</code> 을 써 보세요.");
     else if (r.status === "err") {
       r2.status = "err";
@@ -545,7 +818,7 @@ function doTheorem(line, rest, lines, i, scope, P, theorems, note) {
   }
   const startIdx = proofLine + 1;
   if (/^(자동|auto|automatic)(\s|$)/.test(proofRest)) {
-    const r = doAutoProve(line, goal, scope, P, hyps, name);
+    const r = doAutoProve(line, goal, scope, P, hyps, name, theorems);
     r.autoLine = startIdx;
     return res(r, startIdx);
   }
@@ -563,37 +836,195 @@ function doTheorem(line, rest, lines, i, scope, P, theorems, note) {
       k++;
       break;
     }
-    if (kk && kk !== "assume") break; // 다음 명령이 시작되면 증명이 끝난 것으로
+    if (kk && !["assume", "case", "induction", "let"].includes(kk) && !/^(자동|나머지는\s*자동|auto)$/.test(code)) break;
     stepsSrc.push({ src: code, line: k + 1, note: nt });
   }
-  const r = checkProof(line, name, goal, hyps, stepsSrc, scope, P);
+  const r = checkProof(line, name, goal, hyps, stepsSrc, scope, P, theorems);
   if (!endFound) r.body.push("증명 마지막에 <code>끝</code> 을 써 주세요.");
   return res(r, k);
 }
 
-function checkProof(line, name, goal, hypAsts, stepsSrc, scope, P) {
-  const hyps = hypAsts.map((h) => ({ left: toAlg(h.left, scope), right: toAlg(h.right, scope) }));
-  const H = buildHyps(hyps);
-  const title = `<b>${escapeHtml(name)}</b>: ${toHtml(goal)}`;
-  if (goal.op !== "=") {
-    const r = doAutoProve(line, goal, scope, P, hypAsts, name);
-    r.body.push("부등식은 지금은 단계별 검사 대신 자동 증명으로 확인했어요.");
-    return r;
+function collectVars(goal) {
+  const out = [];
+  const walk = (x) => {
+    if (!x) return;
+    if (x.type === "var" && x.name !== "π" && x.name !== "e") out.push(x.name);
+    for (const k of ["left", "right", "arg", "body"]) walk(x[k]);
+    (x.args || []).forEach(walk);
+  };
+  walk(goal);
+  return out;
+}
+
+/** "# 정리이름(a, b)" 처럼 이유에 쓴 정리를 가정으로 꺼내 씀 */
+function theoremHyps(note, theorems, P, scope) {
+  if (!note) return { hyps: [], used: null };
+  for (const [tname, th] of theorems) {
+    const re = new RegExp("(^|\\s)" + tname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*(\\(([^)]*)\\))?");
+    const m = re.exec(note);
+    if (!m) continue;
+    if (!th.proven) return { hyps: [], used: tname, unproven: true };
+    let goal = th.goal;
+    if (m[3] !== undefined) {
+      const args = splitTopLevel(m[3]).map((a) => P(a));
+      const map = new Map(th.params.map((p, i) => [p, args[i] || { type: "var", name: p }]));
+      goal = substAst(goal, map);
+    }
+    if (goal.type !== "rel") return { hyps: [], used: tname };
+    void scope;
+    return { hyps: [goal], used: tname, inst: goal };
   }
-  // 단계 펼치기
-  const items = [];
+  return { hyps: [], used: null };
+}
+
+/** 가정으로 부호가 정해진 |u| 를 ±u 로 바꿈 */
+function resolveAbs(rf, H) {
+  let out = rf;
+  for (const v of [...rf.num.vars(true), ...rf.den.vars(true)]) {
+    const at = isAtom(v) ? atomInfo(v) : null;
+    if (!at || at.fn !== "abs") continue;
+    if (proveNonneg(at.arg, false, H).ok) out = out.subst(v, at.arg);
+    else if (proveNonneg(at.arg.neg(), false, H).ok) out = out.subst(v, at.arg.neg());
+  }
+  return out;
+}
+
+function relHolds(a, b, rel, H) {
+  // a (rel) b 를 확인. 반환 { ok, how, hint }
+  if (!H.empty) {
+    a = resolveAbs(a, H);
+    b = resolveAbs(b, H);
+  }
+  if (rel === "=") {
+    const c = checkEqual(a, b, H);
+    return { ok: c.ok, how: c.how, hint: c.ok ? null : `차이: (앞 식) − (이 식) = ${rfHtml(c.diff)}` };
+  }
+  const [lo, hi] = rel === "≤" || rel === "<" ? [a, b] : [b, a];
+  const r = proveNonnegCases(hi.sub(lo), rel === "<" || rel === ">", H);
+  return { ok: r.ok, how: "ineq", hint: r.ok ? null : `${REL_SYM[rel]} 를 보이지 못했어요 (차이: ${rfHtml(hi.sub(lo))})` };
+}
+
+const CASE_RE = /^(?:경우|case)\s*:?\s*(.+)$/;
+const LET_RE = /^(?:놓기|let|take)\s+(.+)$/;
+const IND_RE = /^(?:귀납법|induction)\s+([A-Za-z])\s*(?:(?:,|≥|>=)\s*(-?\d+)\s*(?:부터)?)?$/;
+
+function checkProof(line, name, goal, hypAsts, stepsSrc, scope, P, theorems) {
+  // 존재: 놓기 x = 값
+  if (goal.type === "exists") {
+    const wit = new Map();
+    for (const s of stepsSrc) {
+      const m = LET_RE.exec(s.src) || /^([A-Za-zͰ-Ͽ])\s*=\s*(.+)$/.exec(s.src);
+      if (!m) continue;
+      for (const part of splitTopLevel(m[2] !== undefined && m.length === 3 ? `${m[1]} = ${m[2]}` : m[1])) {
+        const mm = /^([A-Za-zͰ-Ͽ])\s*=\s*(.+)$/.exec(part);
+        if (mm) wit.set(mm[1], P(mm[2]));
+      }
+    }
+    if (!wit.size) throw new MathError("존재 증명에는 '놓기 x = 값' 으로 예를 들어 주세요.", "또는 '증명 자동'");
+    return proveExists(line, goal, scope, P, hypAsts, name, wit);
+  }
+  // 귀납법
+  const ind = stepsSrc.length && IND_RE.exec(stepsSrc[0].src.trim());
+  if (ind) return proveInduction(line, goal, scope, P, hypAsts, name, ind[1], ind[2] ? Number(ind[2]) : 0, null);
+
+  const title = `<b>${escapeHtml(name)}</b>: ${toHtml(goal)}`;
+  const baseHyps = hypsOf(hypAsts, scope);
+  // 경우 나누기로 묶기
+  const groups = [];
+  let cur = { cond: null, items: [], line };
   for (const s of stepsSrc) {
+    const cm = CASE_RE.exec(s.src.trim());
+    if (cm) {
+      if (cur.items.length || cur.cond) groups.push(cur);
+      cur = { cond: P(cm[1]), items: [], line: s.line };
+      continue;
+    }
+    cur.items.push(s);
+  }
+  groups.push(cur);
+  const caseGroups = groups.filter((g) => g.cond);
+  const allSteps = [];
+  let allOk = true;
+  let firstErr = null;
+  let anyAlmost = false;
+  let trust = "kernel";
+  const runChain = (items, extraHyps, prefix) => {
+    const H = buildHyps([...baseHyps, ...extraHyps]);
+    const res = chainCheck(items, goal, H, scope, P, theorems);
+    for (const st of res.steps) allSteps.push({ ...st, html: (prefix ? prefix : "") + st.html });
+    if (!res.ok) {
+      allOk = false;
+      firstErr = firstErr || res.firstErr;
+    }
+    if (res.almost) anyAlmost = true;
+    if (res.numeric) trust = "numeric";
+    return res;
+  };
+  if (caseGroups.length) {
+    // 경우들이 모든 가능성을 덮는지
+    const cover = casesCover(caseGroups.map((g) => g.cond), scope);
+    allSteps.push({ html: `경우 나누기: ${caseGroups.map((g) => toHtml(g.cond)).join(" / ")}`, status: cover ? "ok" : "err", hint: cover ? null : "경우들이 모든 가능성을 덮는지 확인하지 못했어요. (예: x ≥ 0 / x < 0)" });
+    if (!cover) allOk = false;
+    for (const g of caseGroups) {
+      const conds = g.cond.type === "and" ? g.cond.parts : [g.cond];
+      const extra = conds.map((c) => ({ left: toAlg(c.left, scope), right: toAlg(c.right, scope), op: c.op }));
+      // |u| 는 경우 조건으로 부호가 정해지면 바로 바꿈
+      allSteps.push({ html: `경우 ${toHtml(g.cond)}`, status: "start" });
+      runChain(g.items, extra, "　");
+    }
+  } else runChain(groups[0].items, [], "");
+  const ok = allOk && !anyAlmost;
+  const r = result(line, "proof", ok ? "ok" : allOk && anyAlmost ? "warn" : "err", `${title} — ${ok ? "증명 완료 ∎" : allOk && anyAlmost ? "거의 다 왔어요" : "증명이 아직 완성되지 않았어요"}`);
+  r.steps = allSteps;
+  r.proven = ok;
+  r.trust = ok ? trust : null;
+  if (ok && trust === "numeric") {
+    r.status = "warn";
+    r.body.push("일부 단계는 수치로만 확인했어요.");
+  }
+  if (!stepsSrc.length) r.body.push("증명 단계가 없어요. 목표의 왼쪽 식부터 한 줄씩 '= 다음 식' 으로 써 보세요. 또는 <code>증명 자동</code>.");
+  if (anyAlmost && allOk) r.body.push(`지금까지의 단계는 모두 맞아요. 마지막에 목표 식(<code>${escapeHtml(toText(goal.right))}</code>)까지 한 줄을 더 쓰면 증명이 끝나요.`);
+  if (firstErr) r.errLine = firstErr;
+  r.H = buildHyps(baseHyps);
+  return r;
+}
+
+/** 경우 조건들이 모든 실수를 덮는지 (같은 식의 부호 조건들) */
+function casesCover(conds, scope) {
+  if (conds.some((c) => c.type !== "rel")) return false;
+  let base = null;
+  const signs = new Set();
+  for (const c of conds) {
+    let d = toAlg(c.left, scope).sub(toAlg(c.right, scope));
+    let op = c.op;
+    if (!base) base = d;
+    const q = d.div(base);
+    if (!q.isConst()) return false;
+    if (q.constValue().sign() < 0) op = { "<": ">", ">": "<", "≤": "≥", "≥": "≤", "=": "=", "≠": "≠" }[op];
+    const set = { "<": ["-"], ">": ["+"], "≤": ["-", "0"], "≥": ["+", "0"], "=": ["0"], "≠": ["-", "+"] }[op];
+    set.forEach((x) => signs.add(x));
+  }
+  return signs.has("-") && signs.has("0") && signs.has("+");
+}
+
+function chainCheck(itemsSrc, goal, H, scope, P, theorems) {
+  const items = [];
+  for (const s of itemsSrc) {
     let src = s.src.trim();
     if (/^(자동|나머지는\s*자동|auto)$/.test(src)) {
       items.push({ auto: true, line: s.line });
       continue;
     }
-    const startsEq = src.startsWith("=");
-    if (startsEq) src = src.slice(1);
-    const parts = splitChain(src);
+    let lead = null;
+    const lm = /^(<=|>=|=|<|>|≤|≥)\s*/.exec(src);
+    if (lm) {
+      lead = { "<=": "≤", ">=": "≥" }[lm[1]] || lm[1];
+      src = src.slice(lm[0].length);
+    }
+    const parts = splitRelChain(src);
     parts.forEach((p, idx) => {
-      if (!p) return;
-      items.push({ src: p, line: s.line, note: idx === parts.length - 1 ? s.note : null, cont: startsEq || idx > 0 });
+      if (!p.src) return;
+      items.push({ src: p.src, rel: idx === 0 ? lead : p.rel, line: s.line, note: idx === parts.length - 1 ? s.note : null });
     });
   }
   const steps = [];
@@ -603,8 +1034,13 @@ function checkProof(line, name, goal, hypAsts, stepsSrc, scope, P) {
   let curAst = null;
   let target = null;
   let targetAst = null;
-  let allOk = true;
+  let dir = 0; // +1: 커지는 쪽(≤,<), -1: 작아지는 쪽
+  let strictSeen = false;
+  let ok = true;
   let firstErr = null;
+  let numeric = false;
+  const flip = { "<": ">", ">": "<", "≤": "≥", "≥": "≤", "=": "=" };
+  let reversed = false;
   for (const it of items) {
     if (it.auto) {
       if (!cur) {
@@ -613,9 +1049,12 @@ function checkProof(line, name, goal, hypAsts, stepsSrc, scope, P) {
         target = R;
         targetAst = goal.right;
       }
-      const c = checkEqual(cur, target, H);
-      steps.push({ html: `= ${toHtml(targetAst)}`, reason: "자동", status: c.ok ? "ok" : "err", hint: c.ok ? null : `차이: ${rfHtml(c.diff)}`, line: it.line });
-      if (!c.ok) allOk = false;
+      const rel = goal.op === "=" ? "=" : reversed ? flip[goal.op] : goal.op;
+      const c = relHolds(cur, target, rel, H);
+      steps.push({ html: `${REL_SYM[rel]} ${toHtml(targetAst)}`, reason: "자동", status: c.ok ? "ok" : "err", hint: c.hint, line: it.line });
+      if (!c.ok) ok = false;
+      if (rel === "<" || rel === ">") strictSeen = true;
+      if (rel !== "=") dir = rel === "<" || rel === "≤" ? 1 : -1;
       cur = target;
       curAst = targetAst;
       continue;
@@ -625,63 +1064,91 @@ function checkProof(line, name, goal, hypAsts, stepsSrc, scope, P) {
       ast = P(it.src);
     } catch (e) {
       steps.push({ html: escapeHtml(it.src), status: "err", hint: e.message, line: it.line });
-      allOk = false;
+      ok = false;
       firstErr = firstErr || it.line;
       continue;
     }
     const val = toAlg(ast, scope);
     if (!cur) {
-      // 첫 식: 목표의 왼쪽(또는 오른쪽)에서 시작
       if (checkEqual(val, L, H).ok) {
         target = R;
         targetAst = goal.right;
       } else if (checkEqual(val, R, H).ok) {
         target = L;
         targetAst = goal.left;
+        reversed = true;
       } else {
         steps.push({ html: toHtml(ast), status: "err", hint: "증명은 목표의 왼쪽(또는 오른쪽) 식에서 시작해야 해요.", line: it.line });
-        allOk = false;
+        ok = false;
+        firstErr = firstErr || it.line;
         cur = val;
         curAst = ast;
         target = R;
         targetAst = goal.right;
         continue;
       }
-      steps.push({ html: toHtml(ast), status: "start", reason: "시작", line: it.line, state: `남은 목표: ${toHtml(ast)} = ${toHtml(targetAst)}` });
+      steps.push({ html: toHtml(ast), status: "start", reason: "시작", line: it.line, state: `남은 목표: ${toHtml(ast)} ${REL_SYM[reversed ? flip[goal.op] || goal.op : goal.op]} ${toHtml(targetAst)}` });
       cur = val;
       curAst = ast;
       continue;
     }
-    const c = checkEqual(cur, val, H);
-    const st = { html: `= ${toHtml(ast)}`, reason: it.note, line: it.line };
+    const rel = it.rel || "=";
+    // 이유에 정리 이름이 있으면 가정으로 씀
+    const th = theoremHyps(it.note, theorems, P, scope);
+    let Hs = H;
+    if (th.hyps.length) Hs = buildHyps([...(H.src || []), ...hypsOf(th.hyps, scope)]);
+    const c = relHolds(cur, val, rel, Hs);
+    const st = { html: `${REL_SYM[rel]} ${toHtml(ast)}`, reason: it.note, line: it.line };
+    if (th.unproven) st.hint = `정리 '${th.used}' 는 아직 증명되지 않았어요.`;
     if (c.ok) {
       st.status = c.how === "numeric" ? "warn" : "ok";
-      if (c.how === "hyp") st.how = "가정 사용";
+      if (c.how === "numeric") numeric = true;
+      if (c.how === "hyp") st.how = th.hyps.length ? `정리 ${th.used} 사용` : "가정 사용";
       if (c.how === "numeric") st.hint = "수치로는 같지만 기호로 확인하지 못했어요.";
     } else {
       st.status = "err";
-      st.hint = `바로 앞 식(${toHtml(curAst)})과 같지 않아요. 차이: (앞 식) − (이 식) = ${rfHtml(c.diff)}`;
-      allOk = false;
+      st.hint = `바로 앞 식(${toHtml(curAst)})에서 ${c.hint}`;
+      ok = false;
       firstErr = firstErr || it.line;
+    }
+    if (rel !== "=") {
+      const d = rel === "<" || rel === "≤" ? 1 : -1;
+      if (dir && d !== dir) {
+        st.status = "err";
+        st.hint = "부등식 사슬의 방향(≤ 와 ≥)이 섞였어요.";
+        ok = false;
+      }
+      dir = d;
+      if (rel === "<" || rel === ">") strictSeen = true;
     }
     cur = val;
     curAst = ast;
     const done = toText(ast) === toText(targetAst);
-    st.state = done ? "목표에 도달했어요 🎉" : `남은 목표: ${toHtml(ast)} = ${toHtml(targetAst)}`;
+    st.state = done ? "목표에 도달했어요 🎉" : `남은 목표: ${toHtml(ast)} ${goal.op === "=" ? "=" : REL_SYM[reversed ? flip[goal.op] : goal.op]} ${toHtml(targetAst)}`;
     steps.push(st);
   }
-  const exactReach = curAst && targetAst && toText(curAst) === toText(targetAst) && steps.length > 1;
-  const reached = cur && target && checkEqual(cur, target, H).ok && steps.length > 1;
-  const ok = allOk && exactReach;
-  const almost = allOk && reached && !exactReach;
-  const r = result(line, "proof", ok ? "ok" : almost ? "warn" : "err", `${title} — ${ok ? "증명 완료 ∎" : almost ? "거의 다 왔어요" : "증명이 아직 완성되지 않았어요"}`);
-  if (almost) r.body.push(`지금까지의 단계는 모두 맞아요. 마지막에 <code>= ${escapeHtml(toText(targetAst))}</code> 한 줄을 더 쓰면 증명이 끝나요 (이 단계도 정리하면 맞는 식이에요).`);
-  r.steps = steps;
-  r.proven = ok;
-  if (!steps.length) r.body.push("증명 단계가 없어요. 목표의 왼쪽 식부터 한 줄씩 '= 다음 식' 으로 써 보세요. 또는 <code>증명 자동</code>.");
-  else if (allOk && !reached && cur) r.body.push(`아직 남은 목표: ${toHtml(curAst)} = ${toHtml(targetAst)}. 한 단계 더 써 보거나 마지막 줄에 <code>자동</code> 을 써 보세요.`);
-  if (firstErr) r.errLine = firstErr;
-  return r;
+  // 사슬 전체의 관계가 목표와 맞는지
+  const want = goal.op === "=" ? "=" : reversed ? flip[goal.op] : goal.op;
+  if (ok && cur) {
+    const wantDir = want === "=" ? 0 : want === "<" || want === "≤" ? 1 : -1;
+    if (want === "=" && dir !== 0) {
+      steps.push({ html: "등식을 증명하는데 부등호 단계가 있어요.", status: "err" });
+      ok = false;
+    } else if (want !== "=" && dir !== 0 && dir !== wantDir) {
+      steps.push({ html: "부등식의 방향이 목표와 반대예요.", status: "err" });
+      ok = false;
+    } else if ((want === "<" || want === ">") && !strictSeen) {
+      steps.push({ html: `목표는 ${REL_SYM[want]} 인데 모든 단계가 등호를 포함해요. 적어도 한 단계는 ${REL_SYM[want]} 여야 해요.`, status: "err" });
+      ok = false;
+    }
+  }
+  const exact = curAst && targetAst && toText(curAst) === toText(targetAst) && steps.length > 1;
+  const reached = cur && target && relHolds(cur, target, "=", H).ok && steps.length > 1;
+  if (ok && !exact && !reached && cur) {
+    steps.push({ html: `아직 남은 목표: ${toHtml(curAst)} ${REL_SYM[want]} ${toHtml(targetAst)}. 한 단계 더 써 보거나 마지막 줄에 <code>자동</code> 을 써 보세요.`, status: "warn" });
+    ok = false;
+  }
+  return { ok, steps, firstErr, almost: ok && !exact && reached, numeric };
 }
 
 // ---------- 그래프 ----------
