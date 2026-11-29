@@ -94,6 +94,24 @@ Q.ZERO = new Q(0n);
 Q.ONE = new Q(1n);
 
 /** 사용자에게 보여줄 친절한 오류. */
+// ---------- 시간 제한: 한 문장 계산이 너무 길면 멈춤 (브라우저가 굳지 않게) ----------
+let deadline = Infinity;
+let ticks = 0;
+export function setDeadline(ms) {
+  deadline = ms === null ? Infinity : Date.now() + ms;
+  ticks = 0;
+}
+/** 무거운 반복문 안에서 자주 부름. 시간을 넘기면 MathError */
+export function tick() {
+  if (++ticks & 1023) return;
+  checkTime();
+}
+export function checkTime() {
+  if (Date.now() > deadline) {
+    throw new MathError("계산이 너무 오래 걸려서 멈췄어요.", "식을 더 간단히 하거나, 범위·차수를 줄여 보세요.");
+  }
+}
+
 export class MathError extends Error {
   constructor(message, hint, pos) {
     super(message);

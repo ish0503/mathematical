@@ -1,6 +1,6 @@
 // 정확한 유리수 단체법(Simplex, 1단계): A·x = b, x ≥ 0 인 x 를 찾습니다.
 // 부등식 증명서(0 이상인 항들의 합)를 찾을 때 씁니다. 반올림 오차가 없어요.
-import { Q } from "./rational.js";
+import { Q, checkTime } from "./rational.js";
 
 /**
  * cols: [Map(rowKey -> Q)], b: Map(rowKey -> Q)
@@ -32,6 +32,7 @@ export function feasible(cols, b, maxIter = 3000) {
   const obj = new Array(W).fill(Q.ZERO);
   for (let i = 0; i < R; i++) for (let j = 0; j < W; j++) if (j < n || j === W - 1) obj[j] = obj[j].sub(T[i][j]);
   for (let it = 0; it < maxIter; it++) {
+    checkTime();
     // 들어갈 열: 축소비용이 음수인 가장 작은 번호 (Bland)
     let e = -1;
     for (let j = 0; j < n + R; j++)

@@ -1,6 +1,6 @@
 // 다항식(Poly)과 분수식(RF = 다항식/다항식).
 // 모든 식을 하나의 "표준형"으로 바꾸기 때문에, 두 식이 같은지 기계적으로 확인할 수 있습니다.
-import { Q, MathError } from "./rational.js";
+import { Q, MathError, tick } from "./rational.js";
 
 const SEP = "\u0000";
 
@@ -86,6 +86,7 @@ export class Poly {
     return p;
   }
   _addTerm(m, c) {
+    tick();
     if (c.isZero()) return;
     const k = monoKey(m);
     const cur = this.terms.get(k);

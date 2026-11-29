@@ -1,5 +1,5 @@
 // 사용자가 쓴 글(여러 줄)을 한 줄씩 읽고 실행합니다.
-import { Q, MathError, primeFactors } from "./rational.js";
+import { Q, MathError, primeFactors, setDeadline, checkTime } from "./rational.js";
 import { parse, splitTopLevel, BUILTIN_FUNCS, CONSTANTS } from "./parser.js";
 import { toAlg, evalNum, makeScope, derivRF, hasImag } from "./algebra.js";
 import { toHtml, toText, rfHtml, rfText, rfToAst, fmtNum } from "./printer.js";
@@ -88,6 +88,7 @@ export function run(source) {
   const P = (src, extraKnown) =>
     parse(src, extraKnown ? { isFunction: pctx.isFunction, isKnown: (n) => pctx.isKnown(n) || extraKnown.has(n) } : pctx);
 
+  const startedAt = Date.now();
   let i = 0;
   while (i < lines.length) {
     const lineNo = i + 1;
@@ -101,6 +102,12 @@ export function run(source) {
     if (!code) continue;
     let [kind, rest] = splitKeyword(code);
     scope.conds = new Map();
+    // 한 문장은 최대 3초, 노트 전체는 최대 12초 (브라우저가 굳지 않게)
+    if (Date.now() - startedAt > 12000) {
+      out.push(result(lineNo, "info", "warn", "앞의 계산이 오래 걸려서 이 줄은 건너뛰었어요."));
+      continue;
+    }
+    setDeadline(3000);
     const before = out.length;
     try {
       if (!kind) {
@@ -194,6 +201,7 @@ export function run(source) {
     }
     for (const r of out.slice(before)) delete r.H;
   }
+  setDeadline(null);
   return out;
 }
 
@@ -665,9 +673,9 @@ function doSearch(line, rest, scope, P) {
   const found = [];
   let count = 0;
   const v = {};
-  const t0 = Date.now();
+  let steps0 = 0;
   const rec = (i) => {
-    if (Date.now() - t0 > 4000) throw new MathError("시간이 너무 오래 걸려서 멈췄어요. 범위를 줄여 보세요.");
+    if ((++steps0 & 4095) === 0) checkTime();
     if (i === ranges.length) {
       for (const f of fs) {
         const a = f.L(v);
@@ -746,6 +754,7 @@ function doColor(line, rest) {
     const col = new Array(n).fill(-1);
     const rec = () => {
       if (++steps > 2e6) throw new MathError("너무 복잡해서 칠하기를 멈췄어요.");
+      if ((steps & 1023) === 0) checkTime();
       // DSATUR: 이웃 색이 가장 다양한 꼭짓점부터
       let best = -1;
       let bs = -1;
