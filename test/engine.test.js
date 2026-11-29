@@ -7,6 +7,7 @@ import { Q } from "../public/engine/rational.js";
 import { gramSearch, generateAuxiliaryLemmas } from "../public/engine/prove.js";
 import { kernelCheck } from "../public/engine/kernel.js";
 import { groebner } from "../public/engine/groebner.js";
+import { countRealRoots, univariateSignCells, sturmSequence } from "../public/engine/real.js";
 
 const one = (src) => {
   const rs = run(src);
@@ -136,6 +137,24 @@ test("비선형 등식 가정은 Gröbner 아이디얼 증명서로 결합", () 
 
 test("Gröbner 탐색은 사용자 지정 S-쌍 예산을 지킴", () => {
   assert.throws(() => groebner([Poly.var("x"), Poly.var("y")], { maxPairs: 0 }), /복잡/);
+});
+
+test("Sturm 수열로 실근 개수와 부호 불변 셀을 정확히 분해", () => {
+  const x = Poly.var("x");
+  const cubic = x.mul(x).mul(x).sub(x);
+  assert.equal(countRealRoots(cubic, "x"), 3);
+  const cells = univariateSignCells(cubic, "x");
+  assert.equal(cells.roots.length, 3);
+  assert.deepEqual(cells.cells.map((cell) => cell.sign), [-1, 1, -1, 1]);
+
+  const noRoots = x.pow(4).add(Poly.const(1));
+  assert.equal(countRealRoots(noRoots, "x"), 0);
+  assert.equal(univariateSignCells(noRoots, "x").cells[0].sign, 1);
+
+  const repeated = x.sub(Poly.const(1)).pow(2).mul(x.add(Poly.const(2)));
+  assert.equal(countRealRoots(repeated, "x"), 2);
+  assert.equal(univariateSignCells(repeated, "x").roots.length, 2);
+  assert.throws(() => sturmSequence(x.add(Poly.var("y")), "x"), /한 변수/);
 });
 
 test("자동 보조정리 생성은 목표식의 제곱근과 음의 항 분해를 활용", () => {
